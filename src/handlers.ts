@@ -1,0 +1,283 @@
+import type { EventHint, Mechanism } from './types';
+import { isErrorLike, jsonSafe, safeString } from './serialize';
+
+export interface HandlerHooks {
+  captureException: (err: unknown, hint?: EventHint) => string | null;
+  wasCaptured: (err: unknown) => boolean;
+  markCaptured: (err: unknown) => void;
+  onPageHide: () => void;
+}
+
+const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
+
+export function installHandlers(hooks: HandlerHooks): {
+  teardown: () => void;
+  nativeAddEventListener?: typeof EventTarget.prototype.addEventListener;
+  nativeRemoveEventListener?: typeof EventTarget.prototype.removeEventListener;
+} {
+  const cleanups: Array<() => void> = [];
+  const wrappedListeners = new WeakMap<Function, Function>();
+  const wrappedFlag = new WeakSet<Function>();
+
+  const nativeAddEventListener =
+    typeof EventTarget !== 'undefined' ? EventTarget.prototype.addEventListener : undefined;
+  const nativeRemoveEventListener =
+    typeof EventTarget !== 'undefined' ? EventTarget.prototype.removeEventListener : undefined;
+
+  function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism): T {
+    if (typeof fn !== 'function' || wrappedFlag.has(fn)) return fn;
+    const wrapped = {
+      __cronitor_wrap__(this: unknown, ...args: unknown[]) {
+        try {
+          return fn.apply(this, args);
+        } catch (err) {
+          if (!hooks.wasCaptured(err)) {
+            hooks.markCaptured(err);
+            hooks.captureException(err, {
+              mechanism,
+              extra: { arguments: jsonSafe(args, 3, 10) },
+            });
+          }
+          throw err;
+        }
+      },
+    }.__cronitor_wrap__ as unknown as T;
+    wrappedFlag.add(wrapped);
+    return wrapped;
+  }
+
+  if (typeof window !== 'undefined' && nativeAddEventListener && nativeRemoveEventListener) {
+    const onError = (ev: Event) => {
+      try {
+        const errEv = ev as ErrorEvent;
+        // Ignore resource loading errors that carry neither error nor message.
+        if (!errEv.error && !errEv.message) return;
+        const rawErr = errEv.error;
+        if (rawErr && hooks.wasCaptured(rawErr)) return;
+
+        if (rawErr !== undefined && rawErr !== null) {
+          hooks.markCaptured(rawErr);
+          hooks.captureException(rawErr, {
+            mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false },
+          });
+          return;
+        }
+
+        // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
+        const synthetic = new Error(errEv.message || 'Unknown error');
+        if (errEv.filename) {
+          const line = errEv.lineno || 0;
+          const col = errEv.colno || 0;
+          synthetic.stack = `${synthetic.name}: ${synthetic.message}\n    at ${errEv.filename}:${line}:${col}`;
+        }
+        hooks.captureException(synthetic, {
+          mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false, synthetic: true },
+        });
+      } catch {
+        // never throw into host
+      }
+    };
+    nativeAddEventListener.call(window, 'error', onError);
+    cleanups.push(() => nativeRemoveEventListener.call(window, 'error', onError));
+
+    const onRejection = (ev: Event) => {
+      try {
+        const rejEv = ev as PromiseRejectionEvent;
+        const reason = rejEv.reason;
+        if (reason && hooks.wasCaptured(reason)) return;
+        if (reason && typeof reason === 'object') hooks.markCaptured(reason);
+
+        if (isErrorLike(reason)) {
+          hooks.captureException(reason, {
+            mechanism: { type: 'auto.browser.global_handlers.onunhandledrejection', handled: false },
+          });
+        } else {
+          const serialized = jsonSafe(reason, 4, 50);
+          let value: string;
+          if (reason !== null && typeof reason === 'object' && !Array.isArray(reason)) {
+            const keys = Object.keys(reason as Record<string, unknown>).sort();
+            value =
+              keys.length > 0
+                ? `Object captured as promise rejection with keys: ${keys.join(', ')}`
+                : 'Non-Error promise rejection captured with value: {}';
+          } else {
+            value = `Non-Error promise rejection captured with value: ${safeString(reason)}`;
+          }
+          const synthetic = new Error(value);
+          synthetic.name = 'UnhandledRejection';
+          synthetic.stack = '';
+          hooks.captureException(synthetic, {
+            originalException: reason,
+            mechanism: {
+              type: 'auto.browser.global_handlers.onunhandledrejection',
+              handled: false,
+              synthetic: true,
+            },
+            extra: { __serialized__: serialized },
+          });
+        }
+      } catch {
+        // never throw into host
+      }
+    };
+    nativeAddEventListener.call(window, 'unhandledrejection', onRejection);
+    cleanups.push(() => nativeRemoveEventListener.call(window, 'unhandledrejection', onRejection));
+
+    const onPageHide = () => {
+      try {
+        hooks.onPageHide();
+      } catch {
+        // ignore
+      }
+    };
+    nativeAddEventListener.call(window, 'pagehide', onPageHide);
+    cleanups.push(() => nativeRemoveEventListener.call(window, 'pagehide', onPageHide));
+  }
+
+  if (typeof globalThis.setTimeout === 'function') {
+    const origSetTimeout = globalThis.setTimeout;
+    const wrappedSetTimeout = function (
+      this: unknown,
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) {
+      const fn =
+        typeof handler === 'function'
+          ? wrapCallback(handler, { type: 'auto.browser.browserapierrors.setTimeout', handled: false })
+          : handler;
+      return (origSetTimeout as (...a: unknown[]) => unknown).apply(this, [fn, timeout, ...args]);
+    };
+    globalThis.setTimeout = wrappedSetTimeout as typeof setTimeout;
+    cleanups.push(() => {
+      if (globalThis.setTimeout === wrappedSetTimeout) globalThis.setTimeout = origSetTimeout;
+    });
+  }
+
+  if (typeof globalThis.setInterval === 'function') {
+    const origSetInterval = globalThis.setInterval;
+    const wrappedSetInterval = function (
+      this: unknown,
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) {
+      const fn =
+        typeof handler === 'function'
+          ? wrapCallback(handler, { type: 'auto.browser.browserapierrors.setInterval', handled: false })
+          : handler;
+      return (origSetInterval as (...a: unknown[]) => unknown).apply(this, [fn, timeout, ...args]);
+    };
+    globalThis.setInterval = wrappedSetInterval as typeof setInterval;
+    cleanups.push(() => {
+      if (globalThis.setInterval === wrappedSetInterval) globalThis.setInterval = origSetInterval;
+    });
+  }
+
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    const origRaf = globalThis.requestAnimationFrame;
+    const wrappedRaf = function (this: unknown, callback: FrameRequestCallback) {
+      const fn =
+        typeof callback === 'function'
+          ? wrapCallback(callback, {
+              type: 'auto.browser.browserapierrors.requestAnimationFrame',
+              handled: false,
+            })
+          : callback;
+      return origRaf.call(this, fn);
+    };
+    globalThis.requestAnimationFrame = wrappedRaf;
+    cleanups.push(() => {
+      if (globalThis.requestAnimationFrame === wrappedRaf) globalThis.requestAnimationFrame = origRaf;
+    });
+  }
+
+  if (nativeAddEventListener && nativeRemoveEventListener) {
+    const wrappedAdd = function (
+      this: EventTarget,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (typeof listener === 'function') {
+        let wrapped = wrappedListeners.get(listener);
+        if (!wrapped) {
+          wrapped = wrapCallback(listener, {
+            type: 'auto.browser.browserapierrors.addEventListener',
+            handled: false,
+            data: { event: type, handler: listener.name || '<anonymous>' },
+          });
+          wrappedListeners.set(listener, wrapped);
+        }
+        return nativeAddEventListener.call(this, type, wrapped as EventListener, options);
+      }
+      return nativeAddEventListener.call(this, type, listener, options);
+    };
+
+    const wrappedRemove = function (
+      this: EventTarget,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (typeof listener === 'function') {
+        const wrapped = wrappedListeners.get(listener);
+        if (wrapped) {
+          return nativeRemoveEventListener.call(this, type, wrapped as EventListener, options);
+        }
+      }
+      return nativeRemoveEventListener.call(this, type, listener, options);
+    };
+
+    EventTarget.prototype.addEventListener = wrappedAdd as typeof EventTarget.prototype.addEventListener;
+    EventTarget.prototype.removeEventListener =
+      wrappedRemove as typeof EventTarget.prototype.removeEventListener;
+    cleanups.push(() => {
+      if (EventTarget.prototype.addEventListener === wrappedAdd) {
+        EventTarget.prototype.addEventListener = nativeAddEventListener;
+      }
+      if (EventTarget.prototype.removeEventListener === wrappedRemove) {
+        EventTarget.prototype.removeEventListener = nativeRemoveEventListener;
+      }
+    });
+  }
+
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+    const origSend = XMLHttpRequest.prototype.send;
+    const wrappedSend = function (this: XMLHttpRequest, ...args: unknown[]) {
+      for (const prop of XHR_PROPS) {
+        const handler = this[prop];
+        if (typeof handler === 'function' && !wrappedFlag.has(handler)) {
+          try {
+            (this as unknown as Record<string, unknown>)[prop] = wrapCallback(handler, {
+              type: `auto.browser.browserapierrors.xhr.${prop}`,
+              handled: false,
+              data: { handler: handler.name || '<anonymous>' },
+            });
+          } catch {
+            // ignore non-writable properties
+          }
+        }
+      }
+      return (origSend as (...a: unknown[]) => void).apply(this, args);
+    };
+    XMLHttpRequest.prototype.send = wrappedSend as typeof XMLHttpRequest.prototype.send;
+    cleanups.push(() => {
+      if (XMLHttpRequest.prototype.send === wrappedSend) XMLHttpRequest.prototype.send = origSend;
+    });
+  }
+
+  return {
+    nativeAddEventListener,
+    nativeRemoveEventListener,
+    teardown: () => {
+      for (let i = cleanups.length - 1; i >= 0; i--) {
+        try {
+          cleanups[i]();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}

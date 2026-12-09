@@ -1,0 +1,70 @@
+{
+  "name": "cronitor-browser",
+  "version": "0.1.0",
+  "description": "Cronitor browser error-tracking SDK with React, Next.js, and debug ID support",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.mjs",
+      "require": "./dist/react.cjs"
+    },
+    "./nextjs": {
+      "types": "./dist/nextjs.d.ts",
+      "import": "./dist/nextjs.mjs",
+      "require": "./dist/nextjs.cjs"
+    },
+    "./nextjs/server": {
+      "types": "./dist/nextjs-server.d.ts",
+      "import": "./dist/nextjs-server.mjs",
+      "require": "./dist/nextjs-server.cjs"
+    },
+    "./debug-ids": {
+      "types": "./dist/debug-ids.d.ts",
+      "import": "./dist/debug-ids.mjs",
+      "require": "./dist/debug-ids.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "peerDependencies": {
+    "next": ">=14",
+    "react": ">=16.8"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "size": "node scripts/build.mjs --size"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

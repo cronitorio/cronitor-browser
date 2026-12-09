@@ -1,3 +1,183 @@
 # cronitor-browser
 
-Browser error tracking SDK for Cronitor.
+Browser error-tracking SDK for [Cronitor](https://cronitor.io). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
+
+## Install
+
+```bash
+npm install cronitor-browser
+```
+
+## Quick start
+
+### Plain browser
+
+```js
+import * as Cronitor from 'cronitor-browser';
+
+Cronitor.init({
+  ingestKey: 'YOUR_ERROR_APP_INGEST_KEY',
+  release: 'web@1.0.0',
+  environment: 'production',
+});
+
+// Optional scope and manual capture
+Cronitor.setUser({ id: 'u_123', email: 'ana@example.com' });
+Cronitor.setTag('plan', 'business');
+Cronitor.setContext('order', { id: 42, total: 9.99 });
+
+try {
+  submitOrder();
+} catch (err) {
+  Cronitor.captureException(err);
+}
+
+Cronitor.captureMessage('Checkout slow for order 42', 'warning');
+```
+
+You can also pass a DSN instead of `ingestKey`/`ingestUrl`:
+
+```js
+Cronitor.init({
+  dsn: 'https://YOUR_ERROR_APP_INGEST_KEY@cronitor.link/1',
+  release: 'web@1.0.0',
+});
+```
+
+### React
+
+```jsx
+import { createRoot } from 'react-dom/client';
+import * as Cronitor from 'cronitor-browser/react';
+
+Cronitor.init({
+  ingestKey: 'YOUR_ERROR_APP_INGEST_KEY',
+  release: 'web@1.0.0',
+});
+
+// React 19 root error handlers
+createRoot(document.getElementById('root'), {
+  onUncaughtError: Cronitor.reactErrorHandler(),
+  onCaughtError: Cronitor.reactErrorHandler(),
+}).render(
+  <Cronitor.ErrorBoundary fallback={({ resetError }) => <button onClick={resetError}>Retry</button>}>
+    <App />
+  </Cronitor.ErrorBoundary>,
+);
+```
+
+`withErrorBoundary(Component, boundaryProps)` is also exported.
+
+### Next.js (App Router)
+
+`instrumentation-client.js`:
+
+```js
+import * as Cronitor from 'cronitor-browser/nextjs';
+
+Cronitor.init({
+  ingestKey: process.env.NEXT_PUBLIC_CRONITOR_INGEST_KEY,
+  release: process.env.NEXT_PUBLIC_RELEASE,
+  environment: process.env.NODE_ENV,
+});
+
+export const onRouterTransitionStart = Cronitor.onRouterTransitionStart;
+```
+
+`instrumentation.js` (works on both `nodejs` and `edge` runtimes — `cronitor-browser/nextjs/server` uses `fetch` only with no Node built-ins):
+
+```js
+import * as Cronitor from 'cronitor-browser/nextjs/server';
+
+export function register() {
+  Cronitor.init({
+    ingestKey: process.env.CRONITOR_INGEST_KEY,
+    release: process.env.NEXT_PUBLIC_RELEASE,
+    environment: process.env.NODE_ENV,
+  });
+}
+
+export const onRequestError = Cronitor.onRequestError;
+```
+
+`app/error.js` and `app/global-error.js`:
+
+```jsx
+'use client';
+import { useEffect } from 'react';
+import { captureException } from 'cronitor-browser/nextjs';
+
+export default function Error({ error }) {
+  useEffect(() => {
+    captureException(error);
+  }, [error]);
+  return <p>Something went wrong.</p>;
+}
+```
+
+## Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `ingestKey` | `string` | — | Error App ingest key (required unless `dsn` is set). If missing or invalid, `init()` logs one warning and becomes a no-op. |
+| `ingestUrl` | `string` | `'https://cronitor.link'` | Ingest base URL (may include a path prefix; events post to `${ingestUrl}/e`). |
+| `dsn` | `string` | — | Alternative to `ingestKey`/`ingestUrl`, e.g. `https://<key>@cronitor.link/1`. |
+| `release` | `string` | — | Release identifier attached to every event. |
+| `environment` | `string` | `'production'` | Deployment environment. |
+| `sampleRate` | `number` | `1` | Fraction of events to send (`0` to `1`). |
+| `beforeSend` | `(event, hint) => event \| null \| Promise<...>` | — | Inspect, modify, or drop (`null`) events before sending. |
+| `beforeBreadcrumb` | `(crumb, hint?) => crumb \| null` | — | Inspect, modify, or drop breadcrumbs before recording. |
+| `ignoreErrors` | `Array<string \| RegExp>` | `[]` | Drop events whose message or `"Type: value"` matches any pattern. |
+| `denyUrls` | `Array<string \| RegExp>` | `[]` | Drop events whose top stack frame URL matches any pattern. |
+| `allowUrls` | `Array<string \| RegExp>` | `[]` | When non-empty, only send events whose top stack frame URL matches. |
+| `maxBreadcrumbs` | `number` | `100` | Maximum breadcrumbs kept in the ring buffer. |
+| `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. |
+| `enabled` | `boolean` | `true` | Disable the SDK completely when `false`. |
+| `debug` | `boolean` | `false` | Log internal SDK diagnostics to the console. |
+| `captureConsoleErrors` | `boolean` | `false` | Also capture `console.error(...)` calls as events (breadcrumbs are always recorded). |
+| `httpClientErrors` | `boolean` | `false` | Capture 5xx `fetch`/`XMLHttpRequest` responses as events. |
+| `transport` | `(req) => Response \| Promise<...>` | — | Custom transport function for tests or custom runtimes. |
+
+## Debug IDs
+
+`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps.
+
+With esbuild:
+
+```js
+import * as esbuild from 'esbuild';
+import { cronitorDebugIds } from 'cronitor-browser/debug-ids';
+
+await esbuild.build({
+  entryPoints: ['src/index.js'],
+  bundle: true,
+  minify: true,
+  sourcemap: 'linked',
+  outfile: 'dist/app.js',
+  plugins: [cronitorDebugIds()],
+});
+```
+
+Or post-build on any output directory (including `.next`):
+
+```js
+import { injectDebugIds } from 'cronitor-browser/debug-ids';
+
+injectDebugIds({ dir: 'dist' });
+```
+
+At runtime, the SDK reads both `globalThis._cronitorDebugIds` and `globalThis._sentryDebugIds` and attaches `debug_meta.images` for frames appearing in an event.
+
+## Relationship to `cronitor-rum`
+
+`@cronitorio/cronitor-rum` collects pageviews and Core Web Vitals using a Site client key. `cronitor-browser` sends full error envelopes (stack traces, breadcrumbs, scope, debug IDs) to Cronitor error tracking using an **Error App ingest key**. Use both side-by-side if you want RUM analytics and full error tracking; avoid enabling RUM's basic error beacon at the same time to prevent double counting.
+
+## Migrating from `@sentry/browser`
+
+Most core API calls map directly:
+
+- Replace `import * as Sentry from '@sentry/browser'` with `import * as Cronitor from 'cronitor-browser'` (or `cronitor-browser/react` / `cronitor-browser/nextjs`).
+- Keep your existing Cronitor `dsn` or switch to `ingestKey` (+ optional `ingestUrl`).
+- `captureException`, `captureMessage`, `setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras`, `addBreadcrumb`, `withScope`, `flush`, `close`, and `lastEventId` follow the same signatures.
+- Replace `captureConsoleIntegration({ levels: ['error'] })` with `captureConsoleErrors: true`, and `httpClientIntegration()` with `httpClientErrors: true`.
+- If your build already injects `_sentryDebugIds` via a Sentry bundler plugin, `cronitor-browser` picks them up automatically.

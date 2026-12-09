@@ -1,0 +1,588 @@
+import type {
+  Breadcrumb,
+  BreadcrumbHint,
+  CaptureContext,
+  CronitorBrowserOptions,
+  CronitorEvent,
+  EventHint,
+  ExceptionValue,
+  Mechanism,
+  SeverityLevel,
+} from './types';
+import { SDK_NAME, SDK_VERSION } from './version';
+import { resolveCredentials, type ResolvedCredentials } from './protocol';
+import { BrowserTransport } from './transport';
+import { Scope } from './scope';
+import { collectBrowserContexts, collectRequestInfo } from './context';
+import { parseStack } from './stack';
+import { attachDebugMeta } from './debug-ids-runtime';
+import { isDuplicateEvent, shouldFilterEvent } from './dedupe';
+import { installBreadcrumbs } from './breadcrumbs';
+import { installHandlers } from './handlers';
+import {
+  generateEventId,
+  isErrorLike,
+  jsonSafe,
+  normalizeLevel,
+  nowSeconds,
+  safeString,
+  truncate,
+} from './serialize';
+
+const MAX_CHAIN_DEPTH = 10;
+const MAX_TYPE_LEN = 128;
+const MAX_VALUE_LEN = 4000;
+const CAPTURED_SYMBOL = Symbol.for('cronitor.browser.captured');
+const GLOBAL_STATE_KEY = Symbol.for('cronitor.browser.state');
+
+interface GlobalSdkState {
+  client: CronitorClient | null;
+}
+
+function getGlobalState(): GlobalSdkState {
+  const g = globalThis as Record<symbol, GlobalSdkState | undefined>;
+  if (!g[GLOBAL_STATE_KEY]) {
+    g[GLOBAL_STATE_KEY] = { client: null };
+  }
+  return g[GLOBAL_STATE_KEY]!;
+}
+
+export function getActiveClient(): CronitorClient | null {
+  return getGlobalState().client;
+}
+
+export function setActiveClient(client: CronitorClient | null): void {
+  getGlobalState().client = client;
+}
+
+const capturedWeakSet = new WeakSet<object>();
+
+export function markCaptured(err: unknown): void {
+  if (!err || typeof err !== 'object') return;
+  capturedWeakSet.add(err);
+  try {
+    Object.defineProperty(err, CAPTURED_SYMBOL, {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  } catch {
+    // frozen object; WeakSet still tracks it
+  }
+}
+
+export function wasCaptured(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (capturedWeakSet.has(err)) return true;
+  try {
+    return (err as Record<symbol, unknown>)[CAPTURED_SYMBOL] === true;
+  } catch {
+    return false;
+  }
+}
+
+interface ChainNode {
+  error: Error;
+  id: number;
+  parentId?: number;
+  source?: string;
+  isGroup?: boolean;
+}
+
+function collectExceptionChain(root: Error): ChainNode[] {
+  const seen = new Set<object>();
+  let nextId = 0;
+  const result: ChainNode[] = [];
+
+  function visit(err: unknown, parentId?: number, source?: string): void {
+    if (nextId >= MAX_CHAIN_DEPTH || !isErrorLike(err) || seen.has(err)) return;
+    seen.add(err);
+    const id = nextId++;
+    const errWithMembers = err as Error & { cause?: unknown; errors?: unknown[] };
+    const isGroup = Array.isArray(errWithMembers.errors) && errWithMembers.errors.length > 0;
+    const node: ChainNode = { error: err, id, parentId, source, isGroup };
+
+    // Collect children first so the resulting list is oldest-cause-first, primary last.
+    if (errWithMembers.cause !== undefined) {
+      visit(errWithMembers.cause, id, 'cause');
+    }
+    if (isGroup) {
+      for (let i = 0; i < errWithMembers.errors!.length; i++) {
+        visit(errWithMembers.errors![i], id, `errors[${i}]`);
+      }
+    }
+    result.push(node);
+  }
+
+  visit(root);
+  return result;
+}
+
+export function buildExceptionValues(
+  err: unknown,
+  mechanism: Mechanism,
+  componentStack?: string,
+): ExceptionValue[] {
+  if (!isErrorLike(err)) {
+    const text =
+      err !== null && typeof err === 'object'
+        ? (() => {
+            try {
+              return JSON.stringify(jsonSafe(err, 4, 30));
+            } catch {
+              return safeString(err);
+            }
+          })()
+        : safeString(err);
+    return [
+      {
+        type: 'Error',
+        value: truncate(text, MAX_VALUE_LEN),
+        mechanism: { ...mechanism, synthetic: true },
+      },
+    ];
+  }
+
+  const nodes = collectExceptionChain(err);
+  const hasMultiple = nodes.length > 1 || Boolean(componentStack);
+  const values: ExceptionValue[] = [];
+
+  // Optional React componentStack chained as cause of the primary exception (oldest first).
+  let nextExtraId = nodes.length;
+  if (componentStack) {
+    const primaryType = truncate(
+      safeString(err.name || (err.constructor && err.constructor.name) || 'Error'),
+      MAX_TYPE_LEN,
+    );
+    const compFrames = parseStack(componentStack, { componentStack: true });
+    values.push({
+      type: `React ErrorBoundary ${primaryType}`,
+      value: truncate(safeString(err.message || ''), MAX_VALUE_LEN),
+      mechanism: {
+        type: 'chained',
+        handled: true,
+        exception_id: nextExtraId++,
+        parent_id: 0,
+        source: 'cause',
+      },
+      ...(compFrames.length > 0 ? { stacktrace: { frames: compFrames } } : {}),
+    });
+  }
+
+  for (const node of nodes) {
+    const link = node.error;
+    const typeName = truncate(
+      safeString(link.name || (link.constructor && link.constructor.name) || 'Error'),
+      MAX_TYPE_LEN,
+    );
+    const val = truncate(safeString(link.message || ''), MAX_VALUE_LEN);
+    const frames = parseStack(link.stack);
+    const isPrimary = node.id === 0;
+
+    const mech: Mechanism = isPrimary
+      ? { ...mechanism }
+      : {
+          type: 'chained',
+          handled: mechanism.handled,
+        };
+    if (hasMultiple) {
+      mech.exception_id = node.id;
+      if (node.parentId !== undefined) mech.parent_id = node.parentId;
+      if (node.source) mech.source = node.source;
+      if (node.isGroup) mech.is_exception_group = true;
+    }
+
+    const entry: ExceptionValue = {
+      type: typeName,
+      value: val,
+      mechanism: mech,
+    };
+    if (frames.length > 0) {
+      entry.stacktrace = { frames };
+    }
+    values.push(entry);
+  }
+
+  return values;
+}
+
+export class CronitorClient {
+  public readonly options: CronitorBrowserOptions;
+  public readonly enabled: boolean;
+  public readonly credentials: ResolvedCredentials | null;
+  public readonly scope = new Scope();
+  private activeScope: Scope | null = null;
+  private transport: BrowserTransport | null = null;
+  private lastEvent: CronitorEvent | null = null;
+  private _lastEventId: string | null = null;
+  private isCapturing = false;
+  private closed = false;
+  private pendingTasks = new Set<Promise<void>>();
+  private teardowns: Array<() => void> = [];
+  private integrations: string[] = [];
+  private extraContextProviders: Array<() => Record<string, Record<string, unknown>>> = [];
+  private nativeWarn: (...args: unknown[]) => void;
+
+  constructor(
+    options: CronitorBrowserOptions,
+    config: { installBrowserHooks?: boolean; sdkName?: string } = {},
+  ) {
+    this.options = options;
+    this.nativeWarn =
+      typeof console !== 'undefined' && typeof console.warn === 'function'
+        ? console.warn.bind(console)
+        : () => undefined;
+
+    if (options.enabled === false) {
+      this.enabled = false;
+      this.credentials = null;
+      return;
+    }
+
+    const sdkName = config.sdkName || SDK_NAME;
+    this.credentials = resolveCredentials(options, sdkName);
+    if (!this.credentials) {
+      this.enabled = false;
+      this.nativeWarn(
+        '[cronitor-browser] Missing or invalid ingestKey/dsn; SDK disabled as a no-op.',
+      );
+      return;
+    }
+
+    this.enabled = true;
+
+    // Capture native fetch before breadcrumb instrumentation wraps globalThis.fetch.
+    const nativeFetch =
+      typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
+
+    this.transport = new BrowserTransport({
+      envelopeUrl: this.credentials.envelopeUrl,
+      sdkName,
+      debug: options.debug,
+      customTransport: options.transport,
+      nativeFetch,
+      nativeWarn: this.nativeWarn,
+    });
+
+    this.integrations.push('EventFilters', 'LinkedErrors');
+    if (options.dedupe !== false) this.integrations.push('Dedupe');
+
+    if (config.installBrowserHooks !== false && typeof window !== 'undefined') {
+      if (typeof location !== 'undefined' && location.pathname) {
+        this.scope.setTransaction(location.pathname);
+      }
+
+      // Install global error / rejection / browser API handlers first so we capture native addEventListener.
+      const handlerHandle = installHandlers({
+        captureException: (err, hint) => this.captureException(err, hint),
+        wasCaptured,
+        markCaptured,
+        onPageHide: () => this.transport?.flushBeacon(),
+      });
+      this.teardowns.push(handlerHandle.teardown);
+      this.integrations.push('GlobalHandlers', 'BrowserApiErrors');
+
+      const crumbHandle = installBreadcrumbs({
+        addBreadcrumb: (crumb, hint) => this.addBreadcrumb(crumb, hint),
+        captureException: (err, hint) => this.captureException(err, hint),
+        captureMessage: (msg, level, hint) => this.captureMessage(msg, level, hint),
+        onNavigation: (pathname) => this.scope.setTransaction(pathname),
+        isIngestUrl: (url) => this._isOwnIngestUrl(url),
+        captureConsoleErrors: Boolean(options.captureConsoleErrors),
+        httpClientErrors: Boolean(options.httpClientErrors),
+        nativeAddEventListener: handlerHandle.nativeAddEventListener,
+        nativeRemoveEventListener: handlerHandle.nativeRemoveEventListener,
+      });
+      this.nativeWarn = crumbHandle.nativeConsoleWarn;
+      this.teardowns.push(crumbHandle.teardown);
+      this.integrations.push('Breadcrumbs', 'BrowserContext');
+      if (options.captureConsoleErrors) this.integrations.push('CaptureConsole');
+      if (options.httpClientErrors) this.integrations.push('HttpClient');
+    }
+  }
+
+  public addIntegrationName(name: string): void {
+    if (!this.integrations.includes(name)) {
+      this.integrations.push(name);
+    }
+  }
+
+  public addContextProvider(provider: () => Record<string, Record<string, unknown>>): void {
+    this.extraContextProviders.push(provider);
+  }
+
+  private _isOwnIngestUrl(rawUrl: string): boolean {
+    if (!this.credentials || !rawUrl) return false;
+    return (
+      rawUrl.startsWith(this.credentials.endpointUrl) ||
+      rawUrl.startsWith(this.credentials.baseUrl + '/e')
+    );
+  }
+
+  private currentScope(): Scope {
+    return this.activeScope || this.scope;
+  }
+
+  public withScope<T>(callback: (scope: Scope) => T): T {
+    const parent = this.currentScope();
+    const forked = parent.clone();
+    this.activeScope = forked;
+    try {
+      return callback(forked);
+    } finally {
+      this.activeScope = parent === this.scope ? null : parent;
+    }
+  }
+
+  public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
+    if (!this.enabled || this.closed) return;
+    const maxBreadcrumbs =
+      typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : 100;
+    if (maxBreadcrumbs <= 0) return;
+
+    let finalCrumb: Breadcrumb | null = {
+      ...crumb,
+      timestamp: crumb.timestamp ?? nowSeconds(),
+    };
+    if (typeof this.options.beforeBreadcrumb === 'function') {
+      try {
+        finalCrumb = this.options.beforeBreadcrumb(finalCrumb, hint);
+      } catch {
+        // drop if hook throws
+        return;
+      }
+    }
+    if (!finalCrumb) return;
+    this.currentScope().addBreadcrumb(finalCrumb, maxBreadcrumbs);
+  }
+
+  public lastEventId(): string | null {
+    return this._lastEventId;
+  }
+
+  public captureException(error: unknown, hint?: EventHint): string | null {
+    if (!this.enabled || this.closed || this.isCapturing) return null;
+    this.isCapturing = true;
+    try {
+      const mechanism: Mechanism = hint?.mechanism || { type: 'generic', handled: true };
+      const event = this._buildBaseEvent(
+        hint?.level || hint?.captureContext?.level || 'error',
+        hint,
+      );
+      event.exception = {
+        values: buildExceptionValues(error, mechanism, hint?.componentStack),
+      };
+      // If httpClientErrors attaches a message, mirror it on event.message.
+      if (mechanism.type.startsWith('auto.http.client.') && isErrorLike(error) && error.message) {
+        event.message = error.message;
+      }
+      attachDebugMeta(event);
+      markCaptured(error);
+      return this._processAndSend(event, { ...hint, originalException: hint?.originalException ?? error });
+    } catch (err) {
+      if (this.options.debug) this.nativeWarn('[cronitor-browser] captureException failed:', err);
+      return null;
+    } finally {
+      this.isCapturing = false;
+    }
+  }
+
+  public captureMessage(
+    message: string,
+    levelOrContext?: SeverityLevel | CaptureContext,
+    hint?: EventHint,
+  ): string | null {
+    if (!this.enabled || this.closed || this.isCapturing) return null;
+    if (message === undefined || message === null) return null;
+    this.isCapturing = true;
+    try {
+      let level: SeverityLevel = 'info';
+      let captureContext: CaptureContext | undefined = hint?.captureContext;
+      if (typeof levelOrContext === 'string') {
+        level = normalizeLevel(levelOrContext, 'info');
+      } else if (levelOrContext && typeof levelOrContext === 'object') {
+        captureContext = levelOrContext;
+        if (levelOrContext.level) level = normalizeLevel(levelOrContext.level, 'info');
+      }
+      if (hint?.level) level = normalizeLevel(hint.level, level);
+
+      const event = this._buildBaseEvent(level, { ...hint, captureContext });
+      event.message = truncate(safeString(message), MAX_VALUE_LEN);
+      return this._processAndSend(event, { ...hint, captureContext });
+    } catch (err) {
+      if (this.options.debug) this.nativeWarn('[cronitor-browser] captureMessage failed:', err);
+      return null;
+    } finally {
+      this.isCapturing = false;
+    }
+  }
+
+  private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): CronitorEvent {
+    const scope = hint?.captureContext ? this.currentScope().clone() : this.currentScope();
+    if (hint?.captureContext) {
+      scope.applyContext(hint.captureContext);
+    }
+
+    const eventId = generateEventId();
+    const contexts: Record<string, Record<string, unknown>> = {
+      ...collectBrowserContexts(),
+    };
+    for (const provider of this.extraContextProviders) {
+      try {
+        Object.assign(contexts, provider());
+      } catch {
+        // ignore
+      }
+    }
+    for (const key of Object.keys(scope.contexts)) {
+      contexts[key] = { ...(contexts[key] || {}), ...scope.contexts[key] };
+    }
+    if (hint?.contexts) {
+      for (const key of Object.keys(hint.contexts)) {
+        contexts[key] = { ...(contexts[key] || {}), ...hint.contexts[key] };
+      }
+    }
+
+    const tags: Record<string, string> = { ...scope.tags, ...(hint?.tags || {}) };
+    const extra: Record<string, unknown> = { ...scope.extra, ...(hint?.extra || {}) };
+
+    const event: CronitorEvent = {
+      event_id: eventId,
+      timestamp: nowSeconds(),
+      level: normalizeLevel(level, 'error'),
+      platform: 'javascript',
+      environment: this.options.environment || 'production',
+      sdk: {
+        name: SDK_NAME,
+        version: SDK_VERSION,
+        integrations: this.integrations.slice(),
+        packages: [{ name: `npm:${SDK_NAME}`, version: SDK_VERSION }],
+      },
+    };
+
+    if (this.options.release) event.release = this.options.release;
+    if (hint?.logger) event.logger = hint.logger;
+
+    const req = hint?.request || collectRequestInfo();
+    if (req) event.request = req;
+
+    const tx =
+      scope.transaction ||
+      (typeof location !== 'undefined' && typeof location.pathname === 'string'
+        ? location.pathname
+        : undefined);
+    if (tx) event.transaction = tx;
+
+    if (Object.keys(contexts).length > 0) event.contexts = contexts;
+    if (scope.user) event.user = { ...scope.user };
+    if (Object.keys(tags).length > 0) event.tags = tags;
+    if (Object.keys(extra).length > 0) event.extra = extra;
+    if (scope.breadcrumbs.length > 0) event.breadcrumbs = scope.breadcrumbs.slice();
+    if (scope.fingerprint && scope.fingerprint.length > 0) {
+      event.fingerprint = scope.fingerprint.slice();
+    }
+
+    return event;
+  }
+
+  private _processAndSend(event: CronitorEvent, hint: EventHint): string | null {
+    const sampleRate = this.options.sampleRate;
+    if (typeof sampleRate === 'number' && sampleRate < 1) {
+      if (sampleRate <= 0 || Math.random() >= sampleRate) {
+        if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by sampleRate.');
+        return null;
+      }
+    }
+
+    if (shouldFilterEvent(event, this.options)) {
+      if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by filters.');
+      return null;
+    }
+
+    if (this.options.dedupe !== false && isDuplicateEvent(event, this.lastEvent)) {
+      if (this.options.debug) this.nativeWarn('[cronitor-browser] Duplicate event dropped.');
+      return null;
+    }
+
+    if (typeof this.options.beforeSend === 'function') {
+      let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
+      try {
+        modified = this.options.beforeSend(event, hint);
+      } catch (err) {
+        if (this.options.debug) this.nativeWarn('[cronitor-browser] beforeSend threw:', err);
+        return null;
+      }
+
+      if (modified && typeof (modified as Promise<CronitorEvent | null>).then === 'function') {
+        this._lastEventId = event.event_id;
+        const pending = (modified as Promise<CronitorEvent | null>)
+          .then((resolved) => {
+            if (!resolved) return;
+            this.lastEvent = resolved;
+            const sendPromise = this.transport?.send(resolved);
+            return sendPromise || undefined;
+          })
+          .catch((err) => {
+            if (this.options.debug) this.nativeWarn('[cronitor-browser] async beforeSend failed:', err);
+          })
+          .finally(() => {
+            this.pendingTasks.delete(pending);
+          });
+        this.pendingTasks.add(pending);
+        return event.event_id;
+      }
+
+      if (!modified) {
+        if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by beforeSend.');
+        return null;
+      }
+      event = modified as CronitorEvent;
+    }
+
+    this.lastEvent = event;
+    this._lastEventId = event.event_id;
+    const sendPromise = this.transport?.send(event);
+    if (sendPromise) {
+      const tracked = sendPromise.finally(() => {
+        this.pendingTasks.delete(tracked);
+      });
+      this.pendingTasks.add(tracked);
+    }
+    return event.event_id;
+  }
+
+  public async flush(timeoutMs = 2000): Promise<boolean> {
+    if (!this.transport) return true;
+    const allTasks = Promise.all(Array.from(this.pendingTasks)).then(() =>
+      this.transport ? this.transport.flush(timeoutMs) : true,
+    );
+    if (!timeoutMs || timeoutMs <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    try {
+      return await Promise.race([allTasks, timeout]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  public async close(timeoutMs = 2000): Promise<boolean> {
+    if (this.closed) return true;
+    const flushed = await this.flush(timeoutMs);
+    this.closed = true;
+    for (let i = this.teardowns.length - 1; i >= 0; i--) {
+      try {
+        this.teardowns[i]();
+      } catch {
+        // ignore
+      }
+    }
+    this.teardowns = [];
+    if (getActiveClient() === this) {
+      setActiveClient(null);
+    }
+    return flushed;
+  }
+}
