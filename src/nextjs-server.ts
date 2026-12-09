@@ -8,24 +8,31 @@ import type {
   RequestInfo,
   SeverityLevel,
   User,
-} from './types';
-import { SDK_NAME, SDK_VERSION } from './version';
-import { resolveCredentials, type ResolvedCredentials } from './protocol';
-import { BrowserTransport } from './transport';
-import { Scope } from './scope';
-import { buildExceptionValues } from './client';
-import { attachDebugMeta } from './debug-ids-runtime';
-import { isDuplicateEvent, shouldFilterEvent } from './dedupe';
-import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } from './serialize';
+} from './types.js';
+import { SDK_NAME, SDK_VERSION } from './version.js';
+import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
+import { BrowserTransport } from './transport.js';
+import { MAX_BREADCRUMBS, Scope } from './scope.js';
+import { buildExceptionValues } from './client.js';
+import { attachDebugMeta } from './debug-ids-runtime.js';
+import { isDuplicateEvent, shouldFilterEvent } from './dedupe.js';
+import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } from './serialize.js';
 
 const SERVER_STATE_KEY = Symbol.for('cronitor.nextjs.server.state');
-const SENSITIVE_HEADERS = new Set([
-  'cookie',
-  'set-cookie',
-  'authorization',
-  'proxy-authorization',
-  'x-api-key',
+const IP_HEADERS = new Set([
+  'x-forwarded-for',
+  'x-real-ip',
+  'cf-connecting-ip',
+  'true-client-ip',
+  'x-client-ip',
+  'x-cluster-client-ip',
+  'forwarded',
+  'fastly-client-ip',
+  'x-vercel-forwarded-for',
+  'x-vercel-proxied-for',
+  'fly-client-ip',
 ]);
+const SENSITIVE_NAME_RE = /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key)/i;
 
 const NEXT_SERVER_PATH_RE = /(?:^|[/\\])\.next[/\\](server[/\\].+)$/;
 
@@ -107,7 +114,8 @@ function filterRequestHeaders(rawHeaders: Record<string, string | string[] | und
     const val = rawHeaders[key];
     if (val === undefined) continue;
     const lower = key.toLowerCase();
-    if (SENSITIVE_HEADERS.has(lower)) {
+    if (IP_HEADERS.has(lower)) continue;
+    if (SENSITIVE_NAME_RE.test(lower)) {
       out[lower] = '[Filtered]';
     } else {
       out[lower] = Array.isArray(val) ? val.join(', ') : String(val);
@@ -116,14 +124,38 @@ function filterRequestHeaders(rawHeaders: Record<string, string | string[] | und
   return out;
 }
 
+function filterQueryString(rawQuery: string): string {
+  if (!rawQuery) return rawQuery;
+  return rawQuery
+    .split('&')
+    .map((pair) => {
+      if (!pair) return pair;
+      const eq = pair.indexOf('=');
+      const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
+      let decodedKey = rawKey;
+      try {
+        decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+      } catch {
+        // keep raw key
+      }
+      if (SENSITIVE_NAME_RE.test(decodedKey) || SENSITIVE_NAME_RE.test(rawKey)) {
+        return eq >= 0 ? `${rawKey}=[Filtered]` : rawKey;
+      }
+      return pair;
+    })
+    .join('&');
+}
+
 function buildNextRequestInfo(request: NextRequestInfo): RequestInfo {
   const headers = filterRequestHeaders(request.headers);
   const rawPath = request.path || '/';
   const qIdx = rawPath.indexOf('?');
-  const queryString = qIdx >= 0 ? rawPath.slice(qIdx + 1) : undefined;
+  const pathOnly = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
+  const queryString = qIdx >= 0 ? filterQueryString(rawPath.slice(qIdx + 1)) : undefined;
+  const safePath = queryString !== undefined ? `${pathOnly}?${queryString}` : pathOnly;
   const host = headers['x-forwarded-host'] || headers['host'];
   const proto = headers['x-forwarded-proto'] || 'http';
-  const url = host ? `${proto}://${host}${rawPath}` : rawPath;
+  const url = host ? `${proto}://${host}${safePath}` : safePath;
 
   const info: RequestInfo = {
     method: (request.method || 'GET').toUpperCase(),
@@ -186,7 +218,8 @@ class NextServerClient {
 
   public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
     if (!this.enabled) return;
-    const max = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : 100;
+    const rawMax = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : MAX_BREADCRUMBS;
+    const max = Math.min(rawMax, MAX_BREADCRUMBS);
     if (max <= 0) return;
     let finalCrumb: Breadcrumb | null = { ...crumb, timestamp: crumb.timestamp ?? nowSeconds() };
     if (typeof this.options.beforeBreadcrumb === 'function') {
@@ -287,7 +320,11 @@ class NextServerClient {
     if (hint?.logger) event.logger = hint.logger;
     if (hint?.request) event.request = hint.request;
     if (scope.transaction) event.transaction = scope.transaction;
-    if (scope.user) event.user = { ...scope.user };
+    if (scope.user) {
+      const userCopy: User = { ...scope.user };
+      delete userCopy.ip_address;
+      if (Object.keys(userCopy).length > 0) event.user = userCopy;
+    }
     if (Object.keys(tags).length > 0) event.tags = tags;
     if (Object.keys(extra).length > 0) event.extra = extra;
     if (scope.breadcrumbs.length > 0) event.breadcrumbs = scope.breadcrumbs.slice();
@@ -342,12 +379,18 @@ class NextServerClient {
     return event.event_id;
   }
 
-  public async flush(timeoutMs = 2000): Promise<boolean> {
+  public async flush(timeoutMs?: number): Promise<boolean> {
     if (!this.transport) return true;
-    const allTasks = Promise.all(Array.from(this.pendingTasks)).then(() =>
-      this.transport ? this.transport.flush(timeoutMs) : true,
-    );
-    if (!timeoutMs || timeoutMs <= 0) return false;
+    const drain = async (): Promise<boolean> => {
+      while (this.pendingTasks.size > 0) {
+        await Promise.all(Array.from(this.pendingTasks));
+      }
+      return this.transport ? this.transport.flush(0) : true;
+    };
+    const allTasks = drain();
+    if (typeof timeoutMs !== 'number' || !(timeoutMs > 0)) {
+      return allTasks;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<boolean>((resolve) => {
       timer = setTimeout(() => resolve(false), timeoutMs);
@@ -420,12 +463,12 @@ export function withScope<T>(callback: (scope: Scope) => T): T {
   return client.withScope(callback);
 }
 
-export function flush(timeoutMs = 2000): Promise<boolean> {
+export function flush(timeoutMs?: number): Promise<boolean> {
   const client = getServerState().client;
   return client ? client.flush(timeoutMs) : Promise.resolve(true);
 }
 
-export function close(timeoutMs = 2000): Promise<boolean> {
+export function close(timeoutMs?: number): Promise<boolean> {
   const state = getServerState();
   const client = state.client;
   state.client = null;
@@ -453,8 +496,11 @@ export async function onRequestError(
   const route = context?.routePath || rawPath.split('?')[0] || '/';
   const reqInfo = buildNextRequestInfo(request || { path: '/', method: 'GET', headers: {} });
 
+  const qIdx = rawPath.indexOf('?');
+  const safeRequestPath =
+    qIdx >= 0 ? `${rawPath.slice(0, qIdx)}?${filterQueryString(rawPath.slice(qIdx + 1))}` : rawPath;
   const nextjsCtx: Record<string, unknown> = {
-    request_path: rawPath,
+    request_path: safeRequestPath,
     route_type: context?.routeType,
     router_kind: context?.routerKind,
     router_path: context?.routePath,
@@ -497,4 +543,4 @@ export type {
   TransportRequest,
   TransportResponse,
   User,
-} from './types';
+} from './types.js';

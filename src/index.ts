@@ -6,20 +6,21 @@ import type {
   EventHint,
   SeverityLevel,
   User,
-} from './types';
+} from './types.js';
 import {
   CronitorClient,
   getActiveClient,
+  getCapturedEventId,
   markCaptured,
   setActiveClient,
   wasCaptured,
-} from './client';
-import type { Scope } from './scope';
+} from './client.js';
+import type { Scope } from './scope.js';
 
 export function init(options: CronitorBrowserOptions = {}): CronitorClient {
   const prev = getActiveClient();
   if (prev) {
-    void prev.close(0);
+    prev.teardown();
   }
   const client = new CronitorClient(options);
   setActiveClient(client);
@@ -96,12 +97,12 @@ export function withScope<T>(callback: (scope: Scope) => T): T {
   return client.withScope(callback);
 }
 
-export function flush(timeoutMs = 2000): Promise<boolean> {
+export function flush(timeoutMs?: number): Promise<boolean> {
   const client = getActiveClient();
   return client ? client.flush(timeoutMs) : Promise.resolve(true);
 }
 
-export function close(timeoutMs = 2000): Promise<boolean> {
+export function close(timeoutMs?: number): Promise<boolean> {
   const client = getActiveClient();
   return client ? client.close(timeoutMs) : Promise.resolve(true);
 }
@@ -111,10 +112,15 @@ export function lastEventId(): string | null {
 }
 
 // Internal helpers shared with sibling subpath entrypoints (react, nextjs).
-export { getActiveClient as _getActiveClient, markCaptured as _markCaptured, wasCaptured as _wasCaptured };
-export { parseStack } from './stack';
-export { Scope } from './scope';
-export { CronitorClient } from './client';
+export {
+  getActiveClient as _getActiveClient,
+  getCapturedEventId as _getCapturedEventId,
+  markCaptured as _markCaptured,
+  wasCaptured as _wasCaptured,
+};
+export { parseStack } from './stack.js';
+export { Scope } from './scope.js';
+export { CronitorClient } from './client.js';
 export type {
   Breadcrumb,
   BreadcrumbHint,
@@ -133,4 +139,4 @@ export type {
   TransportRequest,
   TransportResponse,
   User,
-} from './types';
+} from './types.js';

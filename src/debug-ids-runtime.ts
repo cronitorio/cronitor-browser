@@ -1,5 +1,5 @@
-import type { CronitorEvent, DebugImage } from './types';
-import { extractTopFilenameFromStack } from './stack';
+import type { CronitorEvent, DebugImage } from './types.js';
+import { extractTopFilenameFromStack } from './stack.js';
 
 // Cache parsed stackKey -> resolved filename across events.
 const parsedStackCache = new Map<string, string | null>();

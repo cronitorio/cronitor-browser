@@ -143,6 +143,7 @@ export interface CronitorBrowserOptions {
   beforeSend?: (event: CronitorEvent, hint: EventHint) => CronitorEvent | null | Promise<CronitorEvent | null>;
   beforeBreadcrumb?: (breadcrumb: Breadcrumb, hint?: BreadcrumbHint) => Breadcrumb | null;
   ignoreErrors?: Array<string | RegExp>;
+  ignoreErrorsDefaults?: boolean;
   denyUrls?: Array<string | RegExp>;
   allowUrls?: Array<string | RegExp>;
   maxBreadcrumbs?: number;

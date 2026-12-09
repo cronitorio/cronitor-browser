@@ -1,8 +1,9 @@
-import type { CronitorEvent, SeverityLevel } from './types';
+import type { CronitorEvent, SeverityLevel } from './types.js';
 
-export const MAX_EVENT_BYTES = 900 * 1024;
-const TRIMMED_FRAMES = 20;
+export const MAX_EVENT_BYTES = 200 * 1024;
 const TRIMMED_BREADCRUMBS = 20;
+const KEEP_CONTEXTS = new Set(['browser', 'os', 'runtime', 'react', 'nextjs']);
+const FRAME_STRIP_FIELDS = ['vars', 'pre_context', 'post_context', 'context_line'] as const;
 
 const LEVEL_MAP: Record<string, SeverityLevel> = {
   fatal: 'fatal',
@@ -56,6 +57,7 @@ function _jsonSafe(
   maxDepth: number,
   maxKeys: number,
   seen: WeakSet<object>,
+  key?: string,
 ): unknown {
   if (value === null || value === undefined) return value;
   const type = typeof value;
@@ -109,20 +111,31 @@ function _jsonSafe(
   seen.add(obj);
   try {
     if (Array.isArray(obj)) {
-      return obj.slice(0, maxKeys).map((item) => _jsonSafe(item, depth + 1, maxDepth, maxKeys, seen));
+      let slice = obj;
+      if (obj.length > maxKeys) {
+        if (key === 'breadcrumbs') {
+          slice = obj.slice(-maxKeys);
+        } else if (key === 'frames') {
+          const half = Math.floor(maxKeys / 2);
+          slice = obj.slice(0, half).concat(obj.slice(-(maxKeys - half)));
+        } else {
+          slice = obj.slice(0, maxKeys);
+        }
+      }
+      return slice.map((item) => _jsonSafe(item, depth + 1, maxDepth, maxKeys, seen));
     }
     const out: Record<string, unknown> = {};
     let count = 0;
-    for (const key of Object.keys(obj)) {
+    for (const propKey of Object.keys(obj)) {
       if (count >= maxKeys) break;
       let prop: unknown;
       try {
-        prop = (obj as Record<string, unknown>)[key];
+        prop = (obj as Record<string, unknown>)[propKey];
       } catch {
         prop = '[Unreadable]';
       }
       if (prop !== undefined && typeof prop !== 'function' && typeof prop !== 'symbol') {
-        out[key] = _jsonSafe(prop, depth + 1, maxDepth, maxKeys, seen);
+        out[propKey] = _jsonSafe(prop, depth + 1, maxDepth, maxKeys, seen, propKey);
         count += 1;
       }
     }
@@ -158,56 +171,82 @@ export function serializeEvent(event: CronitorEvent): { json: string; bytes: num
     return { json, bytes };
   }
 
-  // Progressive trimming to stay under the ~900 KB ingest cap.
   const copy: CronitorEvent = JSON.parse(json);
-  const dropped: string[] = [];
 
   const recheck = (): boolean => {
-    copy.extra = {
-      ...(copy.extra || {}),
-      _trimmed: `${dropped.join('; ')}: event over ${MAX_EVENT_BYTES / 1024} KB`,
-    };
+    copy.extra = { ...(copy.extra || {}), _trimmed: true };
     json = JSON.stringify(copy);
     bytes = utf8ByteLength(json);
     return bytes <= MAX_EVENT_BYTES;
   };
 
-  if (Array.isArray(copy.breadcrumbs) && copy.breadcrumbs.length > TRIMMED_BREADCRUMBS) {
-    copy.breadcrumbs = copy.breadcrumbs.slice(-TRIMMED_BREADCRUMBS);
-    dropped.push(`breadcrumbs cut to last ${TRIMMED_BREADCRUMBS}`);
-    if (recheck()) return { json, bytes };
-  }
-
-  if (copy.breadcrumbs && copy.breadcrumbs.length > 0) {
-    delete copy.breadcrumbs;
-    dropped.push('breadcrumbs dropped');
-    if (recheck()) return { json, bytes };
-  }
-
-  if (copy.extra && Object.keys(copy.extra).some((k) => k !== '_trimmed')) {
-    copy.extra = {};
-    dropped.push('extra dropped');
-    if (recheck()) return { json, bytes };
-  }
-
-  if (copy.exception && Array.isArray(copy.exception.values)) {
-    let cut = false;
-    for (const val of copy.exception.values) {
-      if (val.stacktrace && Array.isArray(val.stacktrace.frames) && val.stacktrace.frames.length > TRIMMED_FRAMES) {
-        val.stacktrace.frames = val.stacktrace.frames.slice(-TRIMMED_FRAMES);
-        cut = true;
-      }
+  if (Array.isArray(copy.breadcrumbs) && copy.breadcrumbs.length > 0) {
+    if (copy.breadcrumbs.length > TRIMMED_BREADCRUMBS) {
+      copy.breadcrumbs = copy.breadcrumbs.slice(-TRIMMED_BREADCRUMBS);
+      if (recheck()) return { json, bytes };
     }
-    if (cut) {
-      dropped.push(`frames cut to last ${TRIMMED_FRAMES}`);
+    if (copy.breadcrumbs.length > 0) {
+      delete copy.breadcrumbs;
       if (recheck()) return { json, bytes };
     }
   }
 
-  if (copy.contexts) {
-    delete copy.contexts;
-    dropped.push('contexts dropped');
-    recheck();
+  if (copy.extra && typeof copy.extra === 'object') {
+    const entries: Array<[string, number]> = [];
+    for (const key of Object.keys(copy.extra)) {
+      if (key === '_trimmed') continue;
+      const valSize = utf8ByteLength(JSON.stringify(copy.extra[key]));
+      if (valSize > 11) {
+        entries.push([key, valSize]);
+      }
+    }
+    entries.sort((a, b) => b[1] - a[1]);
+    let estBytes = bytes;
+    let trimmedExtra = false;
+    for (const [key, valSize] of entries) {
+      copy.extra[key] = '[Trimmed]';
+      trimmedExtra = true;
+      estBytes -= valSize - 11;
+      if (estBytes <= MAX_EVENT_BYTES) {
+        if (recheck()) return { json, bytes };
+        estBytes = bytes;
+      }
+    }
+    if (trimmedExtra && recheck()) return { json, bytes };
+  }
+
+  if (copy.contexts && typeof copy.contexts === 'object') {
+    let removedContext = false;
+    for (const key of Object.keys(copy.contexts)) {
+      if (!KEEP_CONTEXTS.has(key)) {
+        delete copy.contexts[key];
+        removedContext = true;
+      }
+    }
+    if (removedContext) {
+      if (Object.keys(copy.contexts).length === 0) delete copy.contexts;
+      if (recheck()) return { json, bytes };
+    }
+  }
+
+  if (copy.exception && Array.isArray(copy.exception.values)) {
+    let strippedFrame = false;
+    for (const val of copy.exception.values) {
+      const frames = val.stacktrace?.frames;
+      if (!Array.isArray(frames)) continue;
+      for (const frame of frames) {
+        const rec = frame as unknown as Record<string, unknown>;
+        for (const field of FRAME_STRIP_FIELDS) {
+          if (field in rec) {
+            delete rec[field];
+            strippedFrame = true;
+          }
+        }
+      }
+    }
+    if (strippedFrame) {
+      recheck();
+    }
   }
 
   return { json, bytes };

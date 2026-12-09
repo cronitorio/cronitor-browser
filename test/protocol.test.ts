@@ -84,4 +84,37 @@ describe('protocol and envelope serialization', () => {
     assert.equal(sent.length, 1);
     assert.equal(transport.dropped, 1);
   });
+
+  it('rejects non-32-hex ingestKey and DSN keys and accepts valid hex', () => {
+    assert.equal(resolveCredentials({ ingestKey: 'YOUR_ERROR_APP_INGEST_KEY' }), null);
+    assert.equal(resolveCredentials({ ingestKey: 'k123' }), null);
+    assert.equal(resolveCredentials({ ingestKey: '0123456789abcdef0123456789abcdeg' }), null);
+    assert.equal(resolveCredentials({ dsn: 'https://nothex@cronitor.link/1' }), null);
+    assert.ok(resolveCredentials({ ingestKey: '  ABCDEF0123456789abcdef0123456789  ' }));
+  });
+
+  it('flush(0) and flush() drain with no timeout; flush(n>0) resolves false on timeout', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const transport = new BrowserTransport({
+      envelopeUrl: 'http://127.0.0.1/e?sentry_key=0123456789abcdef0123456789abcdef',
+      sdkName: 'cronitor-browser',
+      customTransport: async () => {
+        await gate;
+        return { status: 200 };
+      },
+    });
+
+    assert.equal(await transport.flush(0), true);
+    assert.equal(await transport.flush(), true);
+
+    transport.send(makeEvent());
+    assert.equal(await transport.flush(20), false);
+
+    const waiting = transport.flush(0);
+    setTimeout(() => release(), 15);
+    assert.equal(await waiting, true);
+  });
 });

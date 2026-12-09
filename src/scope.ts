@@ -1,5 +1,7 @@
-import type { Breadcrumb, CaptureContext, User } from './types';
-import { nowSeconds } from './serialize';
+import type { Breadcrumb, CaptureContext, User } from './types.js';
+import { nowSeconds } from './serialize.js';
+
+export const MAX_BREADCRUMBS = 100;
 
 export class Scope {
   public user: User | null = null;
@@ -66,14 +68,15 @@ export class Scope {
   }
 
   public addBreadcrumb(crumb: Breadcrumb, maxBreadcrumbs: number): void {
-    if (maxBreadcrumbs <= 0) return;
+    const cap = Math.min(maxBreadcrumbs, MAX_BREADCRUMBS);
+    if (cap <= 0) return;
     const entry: Breadcrumb = {
       ...crumb,
       timestamp: crumb.timestamp ?? nowSeconds(),
     };
     this.breadcrumbs.push(entry);
-    if (this.breadcrumbs.length > maxBreadcrumbs) {
-      this.breadcrumbs.splice(0, this.breadcrumbs.length - maxBreadcrumbs);
+    if (this.breadcrumbs.length > cap) {
+      this.breadcrumbs.splice(0, this.breadcrumbs.length - cap);
     }
   }
 

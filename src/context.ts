@@ -1,4 +1,4 @@
-import type { RequestInfo } from './types';
+import type { RequestInfo } from './types.js';
 
 interface NavigatorUAData {
   brands?: Array<{ brand: string; version: string }>;

@@ -8,17 +8,17 @@ import type {
   ExceptionValue,
   Mechanism,
   SeverityLevel,
-} from './types';
-import { SDK_NAME, SDK_VERSION } from './version';
-import { resolveCredentials, type ResolvedCredentials } from './protocol';
-import { BrowserTransport } from './transport';
-import { Scope } from './scope';
-import { collectBrowserContexts, collectRequestInfo } from './context';
-import { parseStack } from './stack';
-import { attachDebugMeta } from './debug-ids-runtime';
-import { isDuplicateEvent, shouldFilterEvent } from './dedupe';
-import { installBreadcrumbs } from './breadcrumbs';
-import { installHandlers } from './handlers';
+} from './types.js';
+import { SDK_NAME, SDK_VERSION } from './version.js';
+import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
+import { BrowserTransport } from './transport.js';
+import { MAX_BREADCRUMBS, Scope } from './scope.js';
+import { collectBrowserContexts, collectRequestInfo } from './context.js';
+import { parseStack } from './stack.js';
+import { attachDebugMeta } from './debug-ids-runtime.js';
+import { isDuplicateEvent, shouldFilterEvent } from './dedupe.js';
+import { installBreadcrumbs } from './breadcrumbs.js';
+import { installHandlers } from './handlers.js';
 import {
   generateEventId,
   isErrorLike,
@@ -27,22 +27,29 @@ import {
   nowSeconds,
   safeString,
   truncate,
-} from './serialize';
+} from './serialize.js';
 
 const MAX_CHAIN_DEPTH = 10;
 const MAX_TYPE_LEN = 128;
 const MAX_VALUE_LEN = 4000;
 const CAPTURED_SYMBOL = Symbol.for('cronitor.browser.captured');
+const CAPTURED_EVENT_ID_SYMBOL = Symbol.for('cronitor.browser.capturedEventId');
 const GLOBAL_STATE_KEY = Symbol.for('cronitor.browser.state');
 
 interface GlobalSdkState {
   client: CronitorClient | null;
+  captured: WeakSet<object>;
+  capturedEventIds: WeakMap<object, string>;
 }
 
 function getGlobalState(): GlobalSdkState {
   const g = globalThis as Record<symbol, GlobalSdkState | undefined>;
   if (!g[GLOBAL_STATE_KEY]) {
-    g[GLOBAL_STATE_KEY] = { client: null };
+    g[GLOBAL_STATE_KEY] = {
+      client: null,
+      captured: new WeakSet<object>(),
+      capturedEventIds: new WeakMap<object, string>(),
+    };
   }
   return g[GLOBAL_STATE_KEY]!;
 }
@@ -55,29 +62,50 @@ export function setActiveClient(client: CronitorClient | null): void {
   getGlobalState().client = client;
 }
 
-const capturedWeakSet = new WeakSet<object>();
-
-export function markCaptured(err: unknown): void {
+export function markCaptured(err: unknown, eventId?: string | null): void {
   if (!err || typeof err !== 'object') return;
-  capturedWeakSet.add(err);
+  const state = getGlobalState();
+  state.captured.add(err);
+  if (eventId) {
+    state.capturedEventIds.set(err, eventId);
+  }
   try {
     Object.defineProperty(err, CAPTURED_SYMBOL, {
       value: true,
       enumerable: false,
       configurable: true,
     });
+    if (eventId) {
+      Object.defineProperty(err, CAPTURED_EVENT_ID_SYMBOL, {
+        value: eventId,
+        enumerable: false,
+        configurable: true,
+      });
+    }
   } catch {
-    // frozen object; WeakSet still tracks it
+    // frozen object; WeakSet / WeakMap still tracks it
   }
 }
 
 export function wasCaptured(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  if (capturedWeakSet.has(err)) return true;
+  if (getGlobalState().captured.has(err)) return true;
   try {
     return (err as Record<symbol, unknown>)[CAPTURED_SYMBOL] === true;
   } catch {
     return false;
+  }
+}
+
+export function getCapturedEventId(err: unknown): string | null {
+  if (!err || typeof err !== 'object') return null;
+  const id = getGlobalState().capturedEventIds.get(err);
+  if (id) return id;
+  try {
+    const symId = (err as Record<symbol, unknown>)[CAPTURED_EVENT_ID_SYMBOL];
+    return typeof symId === 'string' ? symId : null;
+  } catch {
+    return null;
   }
 }
 
@@ -222,6 +250,7 @@ export class CronitorClient {
   private integrations: string[] = [];
   private extraContextProviders: Array<() => Record<string, Record<string, unknown>>> = [];
   private nativeWarn: (...args: unknown[]) => void;
+  private nativeSetTimeout: typeof setTimeout;
 
   constructor(
     options: CronitorBrowserOptions,
@@ -232,6 +261,7 @@ export class CronitorClient {
       typeof console !== 'undefined' && typeof console.warn === 'function'
         ? console.warn.bind(console)
         : () => undefined;
+    this.nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 
     if (options.enabled === false) {
       this.enabled = false;
@@ -268,10 +298,6 @@ export class CronitorClient {
     if (options.dedupe !== false) this.integrations.push('Dedupe');
 
     if (config.installBrowserHooks !== false && typeof window !== 'undefined') {
-      if (typeof location !== 'undefined' && location.pathname) {
-        this.scope.setTransaction(location.pathname);
-      }
-
       // Install global error / rejection / browser API handlers first so we capture native addEventListener.
       const handlerHandle = installHandlers({
         captureException: (err, hint) => this.captureException(err, hint),
@@ -286,7 +312,6 @@ export class CronitorClient {
         addBreadcrumb: (crumb, hint) => this.addBreadcrumb(crumb, hint),
         captureException: (err, hint) => this.captureException(err, hint),
         captureMessage: (msg, level, hint) => this.captureMessage(msg, level, hint),
-        onNavigation: (pathname) => this.scope.setTransaction(pathname),
         isIngestUrl: (url) => this._isOwnIngestUrl(url),
         captureConsoleErrors: Boolean(options.captureConsoleErrors),
         httpClientErrors: Boolean(options.httpClientErrors),
@@ -336,8 +361,8 @@ export class CronitorClient {
 
   public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
     if (!this.enabled || this.closed) return;
-    const maxBreadcrumbs =
-      typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : 100;
+    const rawMax = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : MAX_BREADCRUMBS;
+    const maxBreadcrumbs = Math.min(rawMax, MAX_BREADCRUMBS);
     if (maxBreadcrumbs <= 0) return;
 
     let finalCrumb: Breadcrumb | null = {
@@ -378,7 +403,9 @@ export class CronitorClient {
       }
       attachDebugMeta(event);
       markCaptured(error);
-      return this._processAndSend(event, { ...hint, originalException: hint?.originalException ?? error });
+      const eventId = this._processAndSend(event, { ...hint, originalException: hint?.originalException ?? error });
+      if (eventId) markCaptured(error, eventId);
+      return eventId;
     } catch (err) {
       if (this.options.debug) this.nativeWarn('[cronitor-browser] captureException failed:', err);
       return null;
@@ -466,12 +493,7 @@ export class CronitorClient {
     const req = hint?.request || collectRequestInfo();
     if (req) event.request = req;
 
-    const tx =
-      scope.transaction ||
-      (typeof location !== 'undefined' && typeof location.pathname === 'string'
-        ? location.pathname
-        : undefined);
-    if (tx) event.transaction = tx;
+    if (scope.transaction) event.transaction = scope.transaction;
 
     if (Object.keys(contexts).length > 0) event.contexts = contexts;
     if (scope.user) event.user = { ...scope.user };
@@ -551,15 +573,21 @@ export class CronitorClient {
     return event.event_id;
   }
 
-  public async flush(timeoutMs = 2000): Promise<boolean> {
+  public async flush(timeoutMs?: number): Promise<boolean> {
     if (!this.transport) return true;
-    const allTasks = Promise.all(Array.from(this.pendingTasks)).then(() =>
-      this.transport ? this.transport.flush(timeoutMs) : true,
-    );
-    if (!timeoutMs || timeoutMs <= 0) return false;
+    const drain = async (): Promise<boolean> => {
+      while (this.pendingTasks.size > 0) {
+        await Promise.all(Array.from(this.pendingTasks));
+      }
+      return this.transport ? this.transport.flush(0) : true;
+    };
+    const allTasks = drain();
+    if (typeof timeoutMs !== 'number' || !(timeoutMs > 0)) {
+      return allTasks;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), timeoutMs);
+      timer = this.nativeSetTimeout(() => resolve(false), timeoutMs);
     });
     try {
       return await Promise.race([allTasks, timeout]);
@@ -568,9 +596,7 @@ export class CronitorClient {
     }
   }
 
-  public async close(timeoutMs = 2000): Promise<boolean> {
-    if (this.closed) return true;
-    const flushed = await this.flush(timeoutMs);
+  public teardown(): void {
     this.closed = true;
     for (let i = this.teardowns.length - 1; i >= 0; i--) {
       try {
@@ -583,6 +609,12 @@ export class CronitorClient {
     if (getActiveClient() === this) {
       setActiveClient(null);
     }
-    return flushed;
+  }
+
+  public async close(timeoutMs?: number): Promise<boolean> {
+    const wasClosed = this.closed;
+    this.teardown();
+    if (wasClosed) return true;
+    return this.flush(timeoutMs);
   }
 }

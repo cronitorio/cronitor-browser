@@ -16,10 +16,10 @@ function siblingExternalPlugin(ext, externalSiblings) {
     name: 'sibling-external',
     setup(build) {
       if (externalSiblings.includes('index')) {
-        build.onResolve({ filter: /^\.\/index$/ }, () => ({ path: `./index.${ext}`, external: true }));
+        build.onResolve({ filter: /^\.\/index(?:\.js)?$/ }, () => ({ path: `./index.${ext}`, external: true }));
       }
       if (externalSiblings.includes('react')) {
-        build.onResolve({ filter: /^\.\/react$/ }, () => ({ path: `./react.${ext}`, external: true }));
+        build.onResolve({ filter: /^\.\/react(?:\.js)?$/ }, () => ({ path: `./react.${ext}`, external: true }));
       }
     },
   };
@@ -58,6 +58,15 @@ execFileSync(path.join(root, 'node_modules/.bin/tsc'), ['--emitDeclarationOnly']
   cwd: root,
   stdio: 'inherit',
 });
+
+for (const file of fs.readdirSync(dist)) {
+  if (!file.endsWith('.d.ts')) continue;
+  const content = fs.readFileSync(path.join(dist, file), 'utf8');
+  const cjsContent = content
+    .replace(/((?:from|import)\s+['"]\.\/[^'"]+?)\.js(['"])/g, '$1.cjs$2')
+    .replace(/(import\(\s*['"]\.\/[^'"]+?)\.js(['"]\s*\))/g, '$1.cjs$2');
+  fs.writeFileSync(path.join(dist, file.replace(/\.d\.ts$/, '.d.cts')), cjsContent, 'utf8');
+}
 
 // Measure full bundled min+gz size for each browser/edge entrypoint (excluding react/next peer deps).
 const sizeTargets = [

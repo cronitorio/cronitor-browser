@@ -10,29 +10,54 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./react": {
-      "types": "./dist/react.d.ts",
-      "import": "./dist/react.mjs",
-      "require": "./dist/react.cjs"
+      "import": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.mjs"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
     },
     "./nextjs": {
-      "types": "./dist/nextjs.d.ts",
-      "import": "./dist/nextjs.mjs",
-      "require": "./dist/nextjs.cjs"
+      "import": {
+        "types": "./dist/nextjs.d.ts",
+        "default": "./dist/nextjs.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs.d.cts",
+        "default": "./dist/nextjs.cjs"
+      }
     },
     "./nextjs/server": {
-      "types": "./dist/nextjs-server.d.ts",
-      "import": "./dist/nextjs-server.mjs",
-      "require": "./dist/nextjs-server.cjs"
+      "import": {
+        "types": "./dist/nextjs-server.d.ts",
+        "default": "./dist/nextjs-server.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs-server.d.cts",
+        "default": "./dist/nextjs-server.cjs"
+      }
     },
     "./debug-ids": {
-      "types": "./dist/debug-ids.d.ts",
-      "import": "./dist/debug-ids.mjs",
-      "require": "./dist/debug-ids.cjs"
+      "import": {
+        "types": "./dist/debug-ids.d.ts",
+        "default": "./dist/debug-ids.mjs"
+      },
+      "require": {
+        "types": "./dist/debug-ids.d.cts",
+        "default": "./dist/debug-ids.cjs"
+      }
     }
   },
   "files": [

@@ -15,8 +15,8 @@ import {
   _getActiveClient,
   type CronitorBrowserOptions,
   type CronitorClient,
-} from './index';
-import { init as reactInit, ErrorBoundary, reactErrorHandler, withErrorBoundary } from './react';
+} from './index.js';
+import { init as reactInit, ErrorBoundary, reactErrorHandler, withErrorBoundary } from './react.js';
 
 let lastKnownRoute = '';
 
@@ -25,24 +25,12 @@ function currentRoute(): string {
   return `${location.pathname || ''}${location.search || ''}${location.hash || ''}`;
 }
 
-function extractPathname(href: string): string {
-  try {
-    const base = typeof location !== 'undefined' && location.origin ? location.origin : 'http://localhost';
-    return new URL(href, base).pathname;
-  } catch {
-    return href.split('?')[0].split('#')[0] || '/';
-  }
-}
-
 export function init(options: CronitorBrowserOptions = {}): CronitorClient {
   const client = reactInit(options);
   client.addIntegrationName('Nextjs');
   client.scope.setTag('runtime', 'browser');
   if (typeof location !== 'undefined') {
     lastKnownRoute = currentRoute();
-    if (location.pathname) {
-      client.scope.setTransaction(location.pathname);
-    }
   }
   return client;
 }
@@ -57,6 +45,7 @@ export function onRouterTransitionStart(href: string, navigationType?: string): 
 
   const from = lastKnownRoute || currentRoute();
   const to = href || currentRoute();
+  if (!to || from === to) return;
   lastKnownRoute = to;
 
   client.addBreadcrumb({
@@ -67,11 +56,6 @@ export function onRouterTransitionStart(href: string, navigationType?: string): 
       ...(navigationType ? { navigationType } : {}),
     },
   });
-
-  const pathname = extractPathname(to);
-  if (pathname) {
-    client.scope.setTransaction(pathname);
-  }
 }
 
 export {
@@ -98,7 +82,7 @@ export type {
   FallbackRender,
   FallbackRenderProps,
   React19ErrorInfo,
-} from './react';
+} from './react.js';
 
 export type {
   Breadcrumb,
@@ -119,4 +103,4 @@ export type {
   TransportRequest,
   TransportResponse,
   User,
-} from './index';
+} from './index.js';

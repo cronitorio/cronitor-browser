@@ -15,12 +15,13 @@ import {
   close,
   lastEventId,
   _getActiveClient,
+  _getCapturedEventId,
   _markCaptured,
   _wasCaptured,
   type CronitorBrowserOptions,
   type CronitorClient,
   type Scope,
-} from './index';
+} from './index.js';
 
 function registerReactContext(client: CronitorClient | null): void {
   if (!client) return;
@@ -51,6 +52,7 @@ export interface ErrorBoundaryProps {
   onReset?: (error: unknown, componentStack: string | null, eventId: string | null) => void;
   beforeCapture?: (scope: Scope, error: unknown, componentStack: string | null) => void;
   showFallback?: boolean;
+  handled?: boolean;
   children?: React.ReactNode;
 }
 
@@ -72,7 +74,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const client = _getActiveClient();
     registerReactContext(client);
 
-    let eventId: string | null = null;
+    const handled = this.props.handled ?? Boolean(this.props.fallback);
+    let eventId: string | null = _getCapturedEventId(error);
     if (!_wasCaptured(error)) {
       eventId = withScope((scope) => {
         if (React.version) {
@@ -86,12 +89,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           }
         }
         const id = captureException(error, {
-          mechanism: { type: 'auto.function.react.error_boundary', handled: true },
+          mechanism: { type: 'auto.function.react.error_boundary', handled },
           componentStack: componentStack || undefined,
         });
-        _markCaptured(error);
+        _markCaptured(error, id);
         return id;
       });
+    } else if (!eventId) {
+      eventId = lastEventId();
     }
 
     this.setState({ error, componentStack, eventId });
@@ -144,9 +149,9 @@ export function reactErrorHandler(
     const client = _getActiveClient();
     registerReactContext(client);
 
-    let eventId: string | null = null;
+    let eventId: string | null = _getCapturedEventId(error);
     if (!_wasCaptured(error)) {
-      const isCaught = Boolean(errorInfo && errorInfo.errorBoundary);
+      const handled = Boolean(callback);
       eventId = withScope((scope) => {
         if (React.version) {
           scope.setContext('react', { version: React.version });
@@ -154,13 +159,15 @@ export function reactErrorHandler(
         const id = captureException(error, {
           mechanism: {
             type: 'auto.function.react.error_handler',
-            handled: isCaught,
+            handled,
           },
           componentStack: errorInfo?.componentStack || undefined,
         });
-        _markCaptured(error);
+        _markCaptured(error, id);
         return id;
       });
+    } else if (!eventId) {
+      eventId = lastEventId();
     }
 
     if (typeof callback === 'function') {
@@ -219,4 +226,4 @@ export type {
   TransportRequest,
   TransportResponse,
   User,
-} from './index';
+} from './index.js';

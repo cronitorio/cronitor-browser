@@ -1,12 +1,11 @@
-import type { Breadcrumb, BreadcrumbHint, EventHint, SeverityLevel } from './types';
-import { jsonSafe, nowSeconds, safeString } from './serialize';
-import { parseStack } from './stack';
+import type { Breadcrumb, BreadcrumbHint, EventHint, SeverityLevel } from './types.js';
+import { jsonSafe, nowSeconds, safeString } from './serialize.js';
+import { parseStack } from './stack.js';
 
 export interface BreadcrumbHooks {
   addBreadcrumb: (crumb: Breadcrumb, hint?: BreadcrumbHint) => void;
   captureException: (err: unknown, hint?: EventHint) => string | null;
   captureMessage: (msg: string, level?: SeverityLevel, hint?: EventHint) => string | null;
-  onNavigation: (pathname: string) => void;
   isIngestUrl: (url: string) => boolean;
   captureConsoleErrors: boolean;
   httpClientErrors: boolean;
@@ -409,15 +408,13 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
     const to = currentHrefPath();
     if (!to) return;
     const from = lastHref;
+    if (from === to) return;
     lastHref = to;
     hooks.addBreadcrumb({
       category: 'navigation',
       data: { from, to },
       timestamp: nowSeconds(),
     });
-    if (typeof location !== 'undefined' && location.pathname) {
-      hooks.onNavigation(location.pathname);
-    }
   };
 
   if (typeof history !== 'undefined') {

@@ -1,4 +1,13 @@
-import type { CronitorBrowserOptions, CronitorEvent, ExceptionValue, StackFrame } from './types';
+import type { CronitorBrowserOptions, CronitorEvent, ExceptionValue, StackFrame } from './types.js';
+
+export const DEFAULT_IGNORE_ERRORS: ReadonlyArray<RegExp> = [
+  /^Script error\.?$/,
+  /^Javascript error: Script error\.? on line 0$/,
+  /^ResizeObserver loop completed with undelivered notifications\.$/,
+  /^ResizeObserver loop limit exceeded$/,
+  /^Can't find variable: gmo$/,
+  /^undefined is not an object \(evaluating 'a\.[A-Z]'\)$/,
+];
 
 function matchesAny(value: string, patterns: Array<string | RegExp>): boolean {
   for (let i = 0; i < patterns.length; i++) {
@@ -45,12 +54,23 @@ export function primaryException(event: CronitorEvent): ExceptionValue | undefin
 
 export function shouldFilterEvent(
   event: CronitorEvent,
-  options: Pick<CronitorBrowserOptions, 'ignoreErrors' | 'denyUrls' | 'allowUrls'>,
+  options: Pick<CronitorBrowserOptions, 'ignoreErrors' | 'ignoreErrorsDefaults' | 'denyUrls' | 'allowUrls'>,
 ): boolean {
+  const ignorePatterns: Array<string | RegExp> = [];
+  if (options.ignoreErrorsDefaults !== false) {
+    for (let i = 0; i < DEFAULT_IGNORE_ERRORS.length; i++) {
+      ignorePatterns.push(DEFAULT_IGNORE_ERRORS[i]);
+    }
+  }
   if (options.ignoreErrors && options.ignoreErrors.length > 0) {
+    for (let i = 0; i < options.ignoreErrors.length; i++) {
+      ignorePatterns.push(options.ignoreErrors[i]);
+    }
+  }
+  if (ignorePatterns.length > 0) {
     const messages = getPossibleMessages(event);
     for (const msg of messages) {
-      if (matchesAny(msg, options.ignoreErrors)) return true;
+      if (matchesAny(msg, ignorePatterns)) return true;
     }
   }
 

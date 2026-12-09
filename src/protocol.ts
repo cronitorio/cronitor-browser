@@ -1,9 +1,10 @@
-import type { CronitorBrowserOptions, CronitorEvent } from './types';
-import { SDK_NAME, SDK_VERSION } from './version';
-import { serializeEvent, utf8ByteLength } from './serialize';
+import type { CronitorBrowserOptions, CronitorEvent } from './types.js';
+import { SDK_NAME, SDK_VERSION } from './version.js';
+import { serializeEvent, utf8ByteLength } from './serialize.js';
 
 export const DEFAULT_INGEST_URL = 'https://cronitor.link';
 export const MAX_RETRY_AFTER_MS = 60_000;
+const VALID_KEY_RE = /^[0-9a-f]{32}$/i;
 
 export interface ResolvedCredentials {
   ingestKey: string;
@@ -46,8 +47,7 @@ export function parseIngestUrl(ingestUrl?: string): ParsedUrl | null {
 
 function isValidKeyShape(key: unknown): key is string {
   if (typeof key !== 'string') return false;
-  const trimmed = key.trim();
-  return trimmed.length > 0 && !/[\s:/@]/.test(trimmed);
+  return VALID_KEY_RE.test(key.trim());
 }
 
 export function parseDsn(dsn: string): { ingestKey: string; ingestUrl: string } | null {

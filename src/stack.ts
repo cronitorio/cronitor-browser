@@ -1,4 +1,4 @@
-import type { StackFrame } from './types';
+import type { StackFrame } from './types.js';
 
 const MAX_FRAMES = 50;
 

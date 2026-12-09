@@ -1,5 +1,5 @@
-import type { CronitorEvent, TransportFn, TransportResponse } from './types';
-import { parseRateLimitMs, serializeEnvelope } from './protocol';
+import type { CronitorEvent, TransportFn, TransportResponse } from './types.js';
+import { parseRateLimitMs, serializeEnvelope } from './protocol.js';
 
 const MAX_IN_FLIGHT = 30;
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
@@ -18,7 +18,8 @@ interface PendingItem {
   url: string;
   body: string;
   bytes: number;
-  keepaliveSent: boolean;
+  handedToFetch: boolean;
+  beaconSent: boolean;
 }
 
 export class BrowserTransport {
@@ -87,7 +88,8 @@ export class BrowserTransport {
       url: this.envelopeUrl,
       body: serialized.body,
       bytes: serialized.bytes,
-      keepaliveSent: false,
+      handedToFetch: false,
+      beaconSent: false,
     };
     this.activeItems.add(item);
 
@@ -122,8 +124,8 @@ export class BrowserTransport {
       const useKeepalive = this.inFlightKeepaliveBytes + item.bytes <= MAX_KEEPALIVE_BYTES;
       if (useKeepalive) {
         this.inFlightKeepaliveBytes += item.bytes;
-        item.keepaliveSent = true;
       }
+      item.handedToFetch = true;
       try {
         const init: RequestInit = {
           method: 'POST',
@@ -143,6 +145,7 @@ export class BrowserTransport {
       return;
     }
 
+    item.beaconSent = true;
     this._sendViaBeacon(item);
   }
 
@@ -174,16 +177,19 @@ export class BrowserTransport {
   public flushBeacon(): void {
     if (this.customTransport) return;
     for (const item of this.activeItems) {
-      if (!item.keepaliveSent) {
+      if (!item.handedToFetch && !item.beaconSent) {
+        item.beaconSent = true;
         this._sendViaBeacon(item);
       }
     }
   }
 
-  public async flush(timeoutMs = 2000): Promise<boolean> {
+  public async flush(timeoutMs?: number): Promise<boolean> {
     if (this.inFlight.size === 0) return true;
     const pending = Promise.all(Array.from(this.inFlight)).then(() => true);
-    if (!timeoutMs || timeoutMs <= 0) return false;
+    if (typeof timeoutMs !== 'number' || !(timeoutMs > 0)) {
+      return pending;
+    }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<boolean>((resolve) => {

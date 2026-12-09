@@ -16,7 +16,7 @@ npm install cronitor-browser
 import * as Cronitor from 'cronitor-browser';
 
 Cronitor.init({
-  ingestKey: 'YOUR_ERROR_APP_INGEST_KEY',
+  ingestKey: '0123456789abcdef0123456789abcdef', // 32-char hex Error App ingest key
   release: 'web@1.0.0',
   environment: 'production',
 });
@@ -39,7 +39,7 @@ You can also pass a DSN instead of `ingestKey`/`ingestUrl`:
 
 ```js
 Cronitor.init({
-  dsn: 'https://YOUR_ERROR_APP_INGEST_KEY@cronitor.link/1',
+  dsn: 'https://0123456789abcdef0123456789abcdef@cronitor.link/1',
   release: 'web@1.0.0',
 });
 ```
@@ -51,7 +51,7 @@ import { createRoot } from 'react-dom/client';
 import * as Cronitor from 'cronitor-browser/react';
 
 Cronitor.init({
-  ingestKey: 'YOUR_ERROR_APP_INGEST_KEY',
+  ingestKey: '0123456789abcdef0123456789abcdef',
   release: 'web@1.0.0',
 });
 
@@ -67,6 +67,10 @@ createRoot(document.getElementById('root'), {
 ```
 
 `withErrorBoundary(Component, boundaryProps)` is also exported.
+
+`handled` parity with `@sentry/react`:
+- `ErrorBoundary` reports `handled = props.handled ?? Boolean(props.fallback)`. When an error was already captured by `reactErrorHandler`, the boundary skips re-capturing and still passes the captured `eventId` to `onError` and `fallback`.
+- `reactErrorHandler(callback?)` reports `handled = Boolean(callback)`.
 
 ### Next.js (App Router)
 
@@ -119,18 +123,19 @@ export default function Error({ error }) {
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `ingestKey` | `string` | — | Error App ingest key (required unless `dsn` is set). If missing or invalid, `init()` logs one warning and becomes a no-op. |
+| `ingestKey` | `string` | — | 32-character hexadecimal Error App ingest key (`/^[0-9a-f]{32}$/i`, required unless `dsn` is set). If missing or invalid, `init()` logs one warning and becomes a no-op. |
 | `ingestUrl` | `string` | `'https://cronitor.link'` | Ingest base URL (may include a path prefix; events post to `${ingestUrl}/e`). |
-| `dsn` | `string` | — | Alternative to `ingestKey`/`ingestUrl`, e.g. `https://<key>@cronitor.link/1`. |
+| `dsn` | `string` | — | Alternative to `ingestKey`/`ingestUrl`, e.g. `https://<32-hex-key>@cronitor.link/1`. |
 | `release` | `string` | — | Release identifier attached to every event. |
 | `environment` | `string` | `'production'` | Deployment environment. |
 | `sampleRate` | `number` | `1` | Fraction of events to send (`0` to `1`). |
 | `beforeSend` | `(event, hint) => event \| null \| Promise<...>` | — | Inspect, modify, or drop (`null`) events before sending. |
 | `beforeBreadcrumb` | `(crumb, hint?) => crumb \| null` | — | Inspect, modify, or drop breadcrumbs before recording. |
 | `ignoreErrors` | `Array<string \| RegExp>` | `[]` | Drop events whose message or `"Type: value"` matches any pattern. |
+| `ignoreErrorsDefaults` | `boolean` | `true` | Apply built-in browser noise filters (e.g. `Script error.`, `ResizeObserver loop ...`). Set `false` to disable. |
 | `denyUrls` | `Array<string \| RegExp>` | `[]` | Drop events whose top stack frame URL matches any pattern. |
 | `allowUrls` | `Array<string \| RegExp>` | `[]` | When non-empty, only send events whose top stack frame URL matches. |
-| `maxBreadcrumbs` | `number` | `100` | Maximum breadcrumbs kept in the ring buffer. |
+| `maxBreadcrumbs` | `number` | `100` | Maximum breadcrumbs kept in the ring buffer (capped at `100`). |
 | `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. |
 | `enabled` | `boolean` | `true` | Disable the SDK completely when `false`. |
 | `debug` | `boolean` | `false` | Log internal SDK diagnostics to the console. |
@@ -138,9 +143,15 @@ export default function Error({ error }) {
 | `httpClientErrors` | `boolean` | `false` | Capture 5xx `fetch`/`XMLHttpRequest` responses as events. |
 | `transport` | `(req) => Response \| Promise<...>` | — | Custom transport function for tests or custom runtimes. |
 
+### Flushing and closing
+
+- `flush()` / `flush(0)` / `flush(undefined)` waits for all pending deliveries with no timeout and resolves `true` once drained (`true` immediately when idle).
+- `flush(timeoutMs)` with `timeoutMs > 0` resolves `true` if drained in time, or `false` if the timeout elapses first.
+- `close(timeoutMs?)` synchronously tears down global hooks and flushes pending deliveries with the same timeout semantics.
+
 ## Debug IDs
 
-`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps.
+`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is appended at the end of each bundle (before a trailing `//# sourceMappingURL=` comment, followed by `//# debugId=`), leaving `"use strict"` prologues, hashbangs, and source map line numbers untouched.
 
 With esbuild:
 

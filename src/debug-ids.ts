@@ -19,7 +19,7 @@ export interface InjectResult {
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
 const EXISTING_DEBUG_ID_RE = /\/\/#\s*debugId=([0-9a-fA-F-]{36})/;
 const SOURCE_MAP_URL_RE = /\/\/#\s*sourceMappingURL=([^\r\n]+)/;
-const SOURCE_MAP_COMMENT_RE = /(\r?\n\/\/#\s*sourceMappingURL=[^\r\n]*\s*)$/;
+const SOURCE_MAP_COMMENT_RE = /(^|\r?\n)(\/\/#\s*sourceMappingURL=[^\r\n]*\s*)$/;
 
 /**
  * Generates a deterministic UUID v4-formatted debug ID from file bytes.
@@ -52,20 +52,6 @@ function walkJsFiles(dir: string, out: string[]): void {
       walkJsFiles(full, out);
     } else if (entry.isFile() && JS_EXT_RE.test(entry.name)) {
       out.push(full);
-    }
-  }
-}
-
-function shiftSourceMapLine(mapObj: Record<string, unknown>): void {
-  // Prepending one line to the generated JS file shifts every generated line by +1.
-  // In VLQ source maps, a leading ";" represents an empty generated line 1.
-  if (typeof mapObj.mappings === 'string') {
-    mapObj.mappings = ';' + mapObj.mappings;
-  } else if (Array.isArray(mapObj.sections)) {
-    for (const sec of mapObj.sections as Array<{ offset?: { line?: number } }>) {
-      if (sec && sec.offset && typeof sec.offset.line === 'number') {
-        sec.offset.line += 1;
-      }
     }
   }
 }
@@ -129,18 +115,18 @@ function injectOneFile(filePath: string): InjectResult | null {
   const snippet = buildSnippet(debugId);
   const debugComment = `//# debugId=${debugId}`;
 
-  // Place //# debugId right before //# sourceMappingURL if present, else append at end.
   let nextJs: string;
   const smMatch = SOURCE_MAP_COMMENT_RE.exec(jsContent);
   if (smMatch) {
     const body = jsContent.slice(0, smMatch.index);
-    nextJs = `${snippet}\n${body}\n${debugComment}${smMatch[1]}`;
+    const nl = body.length === 0 || body.endsWith('\n') ? '' : '\n';
+    const smLine = smMatch[2].endsWith('\n') ? smMatch[2] : `${smMatch[2]}\n`;
+    nextJs = `${body}${nl}${snippet}\n${smLine}${debugComment}\n`;
   } else {
-    const suffix = jsContent.endsWith('\n') ? '' : '\n';
-    nextJs = `${snippet}\n${jsContent}${suffix}${debugComment}\n`;
+    const nl = jsContent.length === 0 || jsContent.endsWith('\n') ? '' : '\n';
+    nextJs = `${jsContent}${nl}${snippet}\n${debugComment}\n`;
   }
 
-  shiftSourceMapLine(mapObj);
   mapObj.debugId = debugId;
   mapObj.debug_id = debugId;
 

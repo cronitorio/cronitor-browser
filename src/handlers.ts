@@ -1,5 +1,5 @@
-import type { EventHint, Mechanism } from './types';
-import { isErrorLike, jsonSafe, safeString } from './serialize';
+import type { EventHint, Mechanism } from './types.js';
+import { isErrorLike, jsonSafe, safeString } from './serialize.js';
 
 export interface HandlerHooks {
   captureException: (err: unknown, hint?: EventHint) => string | null;
@@ -9,6 +9,48 @@ export interface HandlerHooks {
 }
 
 const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
+const EVENT_TARGET_STATE_KEY = Symbol.for('cronitor.browser.eventTargetState');
+
+interface EventTargetPatchState {
+  nativeAdd: typeof EventTarget.prototype.addEventListener;
+  nativeRemove: typeof EventTarget.prototype.removeEventListener;
+  removeShim: typeof EventTarget.prototype.removeEventListener;
+  allWrappers: WeakMap<Function, Set<Function>>;
+}
+
+function getEventTargetState(): EventTargetPatchState | null {
+  if (typeof EventTarget === 'undefined' || !EventTarget.prototype) return null;
+  const g = globalThis as Record<symbol, EventTargetPatchState | undefined>;
+  if (!g[EVENT_TARGET_STATE_KEY]) {
+    const nativeAdd = EventTarget.prototype.addEventListener;
+    const nativeRemove = EventTarget.prototype.removeEventListener;
+    const allWrappers = new WeakMap<Function, Set<Function>>();
+    const removeShim = function (
+      this: EventTarget,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (typeof listener === 'function') {
+        const wrappers = allWrappers.get(listener);
+        if (wrappers) {
+          for (const w of wrappers) {
+            nativeRemove.call(this, type, w as EventListener, options);
+          }
+        }
+      }
+      return nativeRemove.call(this, type, listener, options);
+    } as typeof EventTarget.prototype.removeEventListener;
+
+    g[EVENT_TARGET_STATE_KEY] = {
+      nativeAdd,
+      nativeRemove,
+      removeShim,
+      allWrappers,
+    };
+  }
+  return g[EVENT_TARGET_STATE_KEY]!;
+}
 
 export function installHandlers(hooks: HandlerHooks): {
   teardown: () => void;
@@ -19,10 +61,26 @@ export function installHandlers(hooks: HandlerHooks): {
   const wrappedListeners = new WeakMap<Function, Function>();
   const wrappedFlag = new WeakSet<Function>();
 
-  const nativeAddEventListener =
-    typeof EventTarget !== 'undefined' ? EventTarget.prototype.addEventListener : undefined;
-  const nativeRemoveEventListener =
-    typeof EventTarget !== 'undefined' ? EventTarget.prototype.removeEventListener : undefined;
+  const etState = getEventTargetState();
+  const nativeAddEventListener = etState?.nativeAdd;
+  const nativeRemoveEventListener = etState?.nativeRemove;
+  const rawSetTimeout = typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout : undefined;
+
+  let ignoreOnError = 0;
+  function ignoreNextOnError(): void {
+    ignoreOnError += 1;
+    if (rawSetTimeout) {
+      rawSetTimeout.call(
+        globalThis,
+        () => {
+          ignoreOnError = Math.max(0, ignoreOnError - 1);
+        },
+        0,
+      );
+    } else {
+      ignoreOnError = 0;
+    }
+  }
 
   function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism): T {
     if (typeof fn !== 'function' || wrappedFlag.has(fn)) return fn;
@@ -31,6 +89,7 @@ export function installHandlers(hooks: HandlerHooks): {
         try {
           return fn.apply(this, args);
         } catch (err) {
+          ignoreNextOnError();
           if (!hooks.wasCaptured(err)) {
             hooks.markCaptured(err);
             hooks.captureException(err, {
@@ -49,6 +108,7 @@ export function installHandlers(hooks: HandlerHooks): {
   if (typeof window !== 'undefined' && nativeAddEventListener && nativeRemoveEventListener) {
     const onError = (ev: Event) => {
       try {
+        if (ignoreOnError > 0) return;
         const errEv = ev as ErrorEvent;
         // Ignore resource loading errors that carry neither error nor message.
         if (!errEv.error && !errEv.message) return;
@@ -192,7 +252,7 @@ export function installHandlers(hooks: HandlerHooks): {
     });
   }
 
-  if (nativeAddEventListener && nativeRemoveEventListener) {
+  if (etState && nativeAddEventListener && nativeRemoveEventListener) {
     const wrappedAdd = function (
       this: EventTarget,
       type: string,
@@ -208,36 +268,25 @@ export function installHandlers(hooks: HandlerHooks): {
             data: { event: type, handler: listener.name || '<anonymous>' },
           });
           wrappedListeners.set(listener, wrapped);
+          let set = etState.allWrappers.get(listener);
+          if (!set) {
+            set = new Set<Function>();
+            etState.allWrappers.set(listener, set);
+          }
+          set.add(wrapped);
         }
         return nativeAddEventListener.call(this, type, wrapped as EventListener, options);
       }
       return nativeAddEventListener.call(this, type, listener, options);
     };
 
-    const wrappedRemove = function (
-      this: EventTarget,
-      type: string,
-      listener: EventListenerOrEventListenerObject | null,
-      options?: boolean | EventListenerOptions,
-    ) {
-      if (typeof listener === 'function') {
-        const wrapped = wrappedListeners.get(listener);
-        if (wrapped) {
-          return nativeRemoveEventListener.call(this, type, wrapped as EventListener, options);
-        }
-      }
-      return nativeRemoveEventListener.call(this, type, listener, options);
-    };
-
     EventTarget.prototype.addEventListener = wrappedAdd as typeof EventTarget.prototype.addEventListener;
-    EventTarget.prototype.removeEventListener =
-      wrappedRemove as typeof EventTarget.prototype.removeEventListener;
+    if (EventTarget.prototype.removeEventListener !== etState.removeShim) {
+      EventTarget.prototype.removeEventListener = etState.removeShim;
+    }
     cleanups.push(() => {
       if (EventTarget.prototype.addEventListener === wrappedAdd) {
         EventTarget.prototype.addEventListener = nativeAddEventListener;
-      }
-      if (EventTarget.prototype.removeEventListener === wrappedRemove) {
-        EventTarget.prototype.removeEventListener = nativeRemoveEventListener;
       }
     });
   }
