@@ -3,6 +3,7 @@ import { parseRateLimitMs, serializeEnvelope } from './protocol.js';
 
 const MAX_IN_FLIGHT = 30;
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
+const FETCH_TIMEOUT_MS = 30_000;
 const CONTENT_TYPE = 'text/plain;charset=UTF-8';
 
 export interface TransportOptions {
@@ -12,6 +13,8 @@ export interface TransportOptions {
   customTransport?: TransportFn;
   nativeFetch?: typeof fetch | null;
   nativeWarn?: (...args: unknown[]) => void;
+  nativeSetTimeout?: typeof setTimeout;
+  fetchTimeoutMs?: number;
 }
 
 interface PendingItem {
@@ -29,6 +32,8 @@ export class BrowserTransport {
   private readonly customTransport?: TransportFn;
   private readonly nativeFetch: typeof fetch | null;
   private readonly warn: (...args: unknown[]) => void;
+  private readonly nativeSetTimeout: typeof setTimeout;
+  private readonly fetchTimeoutMs: number;
 
   private readonly inFlight = new Set<Promise<void>>();
   private readonly activeItems = new Set<PendingItem>();
@@ -49,6 +54,11 @@ export class BrowserTransport {
           ? globalThis.fetch.bind(globalThis)
           : null;
     this.warn = options.nativeWarn || ((...args: unknown[]) => console.warn(...args));
+    this.nativeSetTimeout = options.nativeSetTimeout || globalThis.setTimeout.bind(globalThis);
+    this.fetchTimeoutMs =
+      typeof options.fetchTimeoutMs === 'number' && options.fetchTimeoutMs > 0
+        ? options.fetchTimeoutMs
+        : FETCH_TIMEOUT_MS;
   }
 
   public isRateLimited(now = Date.now()): boolean {
@@ -126,6 +136,9 @@ export class BrowserTransport {
         this.inFlightKeepaliveBytes += item.bytes;
       }
       item.handedToFetch = true;
+      let controller: AbortController | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       try {
         const init: RequestInit = {
           method: 'POST',
@@ -135,9 +148,42 @@ export class BrowserTransport {
           credentials: 'omit',
           keepalive: useKeepalive,
         };
-        const response = await this.nativeFetch(item.url, init);
+        if (typeof AbortController === 'function') {
+          controller = new AbortController();
+          init.signal = controller.signal;
+        }
+        let fetchPromise: Promise<Response>;
+        try {
+          fetchPromise = this.nativeFetch(item.url, init);
+        } catch (syncErr) {
+          if (useKeepalive && init.signal) {
+            delete init.signal;
+            controller = undefined;
+            fetchPromise = this.nativeFetch(item.url, init);
+          } else {
+            throw syncErr;
+          }
+        }
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = this.nativeSetTimeout(() => {
+            timedOut = true;
+            try {
+              controller?.abort();
+            } catch {
+              // ignore
+            }
+            reject(new Error(`Transport fetch timed out after ${this.fetchTimeoutMs}ms`));
+          }, this.fetchTimeoutMs);
+        });
+        const response = await Promise.race([fetchPromise, timeoutPromise]);
         this._handleResponse(response);
+      } catch (err) {
+        if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
+          this.dropped += 1;
+        }
+        throw err;
       } finally {
+        if (timer !== undefined) clearTimeout(timer);
         if (useKeepalive) {
           this.inFlightKeepaliveBytes = Math.max(0, this.inFlightKeepaliveBytes - item.bytes);
         }

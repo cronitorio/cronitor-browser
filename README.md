@@ -145,13 +145,13 @@ export default function Error({ error }) {
 
 ### Flushing and closing
 
-- `flush()` / `flush(0)` / `flush(undefined)` waits for all pending deliveries with no timeout and resolves `true` once drained (`true` immediately when idle).
+- `flush()` / `flush(0)` / `flush(undefined)` waits for all pending deliveries with no flush-level timeout and resolves `true` once drained (`true` immediately when idle). Each transport `fetch` request enforces a 30-second abort deadline (counted as a failed delivery on timeout), so `flush()` and `close()` always settle in bounded time even if the ingest endpoint hangs.
 - `flush(timeoutMs)` with `timeoutMs > 0` resolves `true` if drained in time, or `false` if the timeout elapses first.
 - `close(timeoutMs?)` synchronously tears down global hooks and flushes pending deliveries with the same timeout semantics.
 
 ## Debug IDs
 
-`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is appended at the end of each bundle (before a trailing `//# sourceMappingURL=` comment, followed by `//# debugId=`), leaving `"use strict"` prologues, hashbangs, and source map line numbers untouched.
+`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is inserted before the file's code (after any hashbang, preserving `"use strict"` directive prologues), with `//# debugId=` appended at the end and source map line numbers (including sectioned/index maps) shifted by one line at the insertion point.
 
 With esbuild:
 

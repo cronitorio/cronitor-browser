@@ -21,6 +21,8 @@ import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } fro
 const SERVER_STATE_KEY = Symbol.for('cronitor.nextjs.server.state');
 const IP_HEADERS = new Set([
   'x-forwarded-for',
+  'x-forwarded',
+  'forwarded-for',
   'x-real-ip',
   'cf-connecting-ip',
   'true-client-ip',
@@ -32,7 +34,8 @@ const IP_HEADERS = new Set([
   'x-vercel-proxied-for',
   'fly-client-ip',
 ]);
-const SENSITIVE_NAME_RE = /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key)/i;
+const SENSITIVE_NAME_RE =
+  /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key|jwt|bearer|sso|saml|credentials|sid|identity)/i;
 
 const NEXT_SERVER_PATH_RE = /(?:^|[/\\])\.next[/\\](server[/\\].+)$/;
 

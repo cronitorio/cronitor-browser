@@ -19,7 +19,7 @@ export interface InjectResult {
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
 const EXISTING_DEBUG_ID_RE = /\/\/#\s*debugId=([0-9a-fA-F-]{36})/;
 const SOURCE_MAP_URL_RE = /\/\/#\s*sourceMappingURL=([^\r\n]+)/;
-const SOURCE_MAP_COMMENT_RE = /(^|\r?\n)(\/\/#\s*sourceMappingURL=[^\r\n]*\s*)$/;
+const NON_ASI_CONTINUATION_RE = /^[.+\-*/%=!&|^?:,(\[`<>]/;
 
 /**
  * Generates a deterministic UUID v4-formatted debug ID from file bytes.
@@ -35,12 +35,160 @@ export function generateDebugId(content: string | Buffer): string {
 
 function buildSnippet(debugId: string): string {
   return (
-    ';!function(){try{' +
+    '!function(){try{' +
     'var g="undefined"!=typeof globalThis?globalThis:"undefined"!=typeof window?window:"undefined"!=typeof self?self:{};' +
     'var s=(new g.Error).stack;' +
     `s&&(g._cronitorDebugIds=g._cronitorDebugIds||{},g._cronitorDebugIds[s]=${JSON.stringify(debugId)})` +
     '}catch(e){}}();'
   );
+}
+
+function isLineTerminator(ch: string): boolean {
+  return ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029';
+}
+
+function isWhitespace(ch: string): boolean {
+  return (
+    ch === ' ' ||
+    ch === '\t' ||
+    ch === '\f' ||
+    ch === '\v' ||
+    ch === '\uFEFF' ||
+    ch === '\u00A0' ||
+    isLineTerminator(ch)
+  );
+}
+
+function hasStrictDirectivePrologue(code: string): boolean {
+  let i = 0;
+  const len = code.length;
+
+  while (i < len) {
+    // Skip whitespace and comments before the next statement.
+    while (i < len) {
+      const ch = code[i];
+      if (isWhitespace(ch)) {
+        i++;
+      } else if (ch === '/' && code[i + 1] === '/') {
+        i += 2;
+        while (i < len && !isLineTerminator(code[i])) i++;
+      } else if (ch === '/' && code[i + 1] === '*') {
+        const end = code.indexOf('*/', i + 2);
+        if (end < 0) return false;
+        i = end + 2;
+      } else {
+        break;
+      }
+    }
+
+    if (i >= len) return false;
+    const quote = code[i];
+    if (quote !== '"' && quote !== "'") return false;
+
+    let j = i + 1;
+    let hasEscape = false;
+    while (j < len) {
+      const ch = code[j];
+      if (ch === '\\') {
+        hasEscape = true;
+        if (code[j + 1] === '\r' && code[j + 2] === '\n') {
+          j += 3;
+        } else {
+          j += 2;
+        }
+        continue;
+      }
+      if (isLineTerminator(ch)) return false;
+      if (ch === quote) break;
+      j++;
+    }
+    if (j >= len || code[j] !== quote) return false;
+
+    const rawLiteral = code.slice(i + 1, j);
+    j++;
+
+    let sawLineTerminator = false;
+    while (j < len) {
+      const ch = code[j];
+      if (isLineTerminator(ch)) {
+        sawLineTerminator = true;
+        j++;
+      } else if (isWhitespace(ch)) {
+        j++;
+      } else if (ch === '/' && code[j + 1] === '/') {
+        sawLineTerminator = true;
+        j += 2;
+        while (j < len && !isLineTerminator(code[j])) j++;
+      } else if (ch === '/' && code[j + 1] === '*') {
+        const end = code.indexOf('*/', j + 2);
+        if (end < 0) return false;
+        for (let k = j + 2; k < end; k++) {
+          if (isLineTerminator(code[k])) {
+            sawLineTerminator = true;
+            break;
+          }
+        }
+        j = end + 2;
+      } else {
+        break;
+      }
+    }
+
+    let validDirective = false;
+    if (j >= len) {
+      validDirective = true;
+    } else if (code[j] === ';') {
+      validDirective = true;
+      j++;
+    } else if (sawLineTerminator && !NON_ASI_CONTINUATION_RE.test(code[j])) {
+      validDirective = true;
+    }
+
+    if (!validDirective) return false;
+    if (!hasEscape && rawLiteral === 'use strict') return true;
+    i = j;
+  }
+
+  return false;
+}
+
+function shiftMappings(mappings: string, insertLineIndex: number): string {
+  if (!mappings) return mappings;
+  if (insertLineIndex <= 0) return ';' + mappings;
+  let seen = 0;
+  for (let i = 0; i < mappings.length; i++) {
+    if (mappings.charCodeAt(i) === 59) {
+      seen++;
+      if (seen === insertLineIndex) {
+        return mappings.slice(0, i + 1) + ';' + mappings.slice(i + 1);
+      }
+    }
+  }
+  return mappings;
+}
+
+function shiftSourceMap(mapObj: Record<string, unknown>, insertLineIndex: number): void {
+  if (typeof mapObj.mappings === 'string') {
+    mapObj.mappings = shiftMappings(mapObj.mappings, insertLineIndex);
+  }
+  if (Array.isArray(mapObj.sections)) {
+    for (const sec of mapObj.sections) {
+      if (!sec || typeof sec !== 'object') continue;
+      const section = sec as {
+        offset?: { line?: number; column?: number };
+        map?: Record<string, unknown>;
+      };
+      const offsetLine =
+        section.offset && typeof section.offset.line === 'number' ? section.offset.line : 0;
+      if (offsetLine >= insertLineIndex) {
+        if (section.offset) {
+          section.offset.line = offsetLine + 1;
+        }
+      } else if (section.map && typeof section.map === 'object') {
+        shiftSourceMap(section.map, insertLineIndex - offsetLine);
+      }
+    }
+  }
 }
 
 function walkJsFiles(dir: string, out: string[]): void {
@@ -115,18 +263,28 @@ function injectOneFile(filePath: string): InjectResult | null {
   const snippet = buildSnippet(debugId);
   const debugComment = `//# debugId=${debugId}`;
 
-  let nextJs: string;
-  const smMatch = SOURCE_MAP_COMMENT_RE.exec(jsContent);
-  if (smMatch) {
-    const body = jsContent.slice(0, smMatch.index);
-    const nl = body.length === 0 || body.endsWith('\n') ? '' : '\n';
-    const smLine = smMatch[2].endsWith('\n') ? smMatch[2] : `${smMatch[2]}\n`;
-    nextJs = `${body}${nl}${snippet}\n${smLine}${debugComment}\n`;
-  } else {
-    const nl = jsContent.length === 0 || jsContent.endsWith('\n') ? '' : '\n';
-    nextJs = `${jsContent}${nl}${snippet}\n${debugComment}\n`;
+  let hashbang = '';
+  let body = jsContent;
+  let insertLineIndex = 0;
+  if (jsContent.startsWith('#!')) {
+    const nlIdx = jsContent.indexOf('\n');
+    if (nlIdx >= 0) {
+      hashbang = jsContent.slice(0, nlIdx + 1);
+      body = jsContent.slice(nlIdx + 1);
+    } else {
+      hashbang = `${jsContent}\n`;
+      body = '';
+    }
+    insertLineIndex = 1;
   }
 
+  const strictPrefix = hasStrictDirectivePrologue(body) ? '"use strict";' : '';
+  const injectedLine = `${strictPrefix}${snippet}\n`;
+  const withSnippet = `${hashbang}${injectedLine}${body}`;
+  const trailingNl = withSnippet.length === 0 || withSnippet.endsWith('\n') ? '' : '\n';
+  const nextJs = `${withSnippet}${trailingNl}${debugComment}\n`;
+
+  shiftSourceMap(mapObj, insertLineIndex);
   mapObj.debugId = debugId;
   mapObj.debug_id = debugId;
 

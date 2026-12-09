@@ -10,43 +10,40 @@ export interface HandlerHooks {
 
 const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
 const EVENT_TARGET_STATE_KEY = Symbol.for('cronitor.browser.eventTargetState');
+const OWN_ADD_MARKER = Symbol.for('cronitor.browser.wrappedAdd');
+const OWN_REMOVE_MARKER = Symbol.for('cronitor.browser.removeShim');
 
 interface EventTargetPatchState {
   nativeAdd: typeof EventTarget.prototype.addEventListener;
   nativeRemove: typeof EventTarget.prototype.removeEventListener;
-  removeShim: typeof EventTarget.prototype.removeEventListener;
   allWrappers: WeakMap<Function, Set<Function>>;
+  wrappedFlag: WeakSet<Function>;
+}
+
+function unwrapMarked<T extends Function>(fn: T, marker: symbol): T {
+  let cur: unknown = fn;
+  const seen = new Set<unknown>();
+  while (typeof cur === 'function' && !seen.has(cur)) {
+    seen.add(cur);
+    const next = (cur as unknown as Record<symbol, unknown>)[marker];
+    if (typeof next === 'function') {
+      cur = next;
+    } else {
+      break;
+    }
+  }
+  return cur as T;
 }
 
 function getEventTargetState(): EventTargetPatchState | null {
   if (typeof EventTarget === 'undefined' || !EventTarget.prototype) return null;
   const g = globalThis as Record<symbol, EventTargetPatchState | undefined>;
   if (!g[EVENT_TARGET_STATE_KEY]) {
-    const nativeAdd = EventTarget.prototype.addEventListener;
-    const nativeRemove = EventTarget.prototype.removeEventListener;
-    const allWrappers = new WeakMap<Function, Set<Function>>();
-    const removeShim = function (
-      this: EventTarget,
-      type: string,
-      listener: EventListenerOrEventListenerObject | null,
-      options?: boolean | EventListenerOptions,
-    ) {
-      if (typeof listener === 'function') {
-        const wrappers = allWrappers.get(listener);
-        if (wrappers) {
-          for (const w of wrappers) {
-            nativeRemove.call(this, type, w as EventListener, options);
-          }
-        }
-      }
-      return nativeRemove.call(this, type, listener, options);
-    } as typeof EventTarget.prototype.removeEventListener;
-
     g[EVENT_TARGET_STATE_KEY] = {
-      nativeAdd,
-      nativeRemove,
-      removeShim,
-      allWrappers,
+      nativeAdd: unwrapMarked(EventTarget.prototype.addEventListener, OWN_ADD_MARKER),
+      nativeRemove: unwrapMarked(EventTarget.prototype.removeEventListener, OWN_REMOVE_MARKER),
+      allWrappers: new WeakMap<Function, Set<Function>>(),
+      wrappedFlag: new WeakSet<Function>(),
     };
   }
   return g[EVENT_TARGET_STATE_KEY]!;
@@ -59,27 +56,45 @@ export function installHandlers(hooks: HandlerHooks): {
 } {
   const cleanups: Array<() => void> = [];
   const wrappedListeners = new WeakMap<Function, Function>();
-  const wrappedFlag = new WeakSet<Function>();
 
   const etState = getEventTargetState();
+  const wrappedFlag = etState ? etState.wrappedFlag : new WeakSet<Function>();
   const nativeAddEventListener = etState?.nativeAdd;
   const nativeRemoveEventListener = etState?.nativeRemove;
   const rawSetTimeout = typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout : undefined;
 
-  let ignoreOnError = 0;
-  function ignoreNextOnError(): void {
-    ignoreOnError += 1;
+  const ignoredErrors: Array<{ value: unknown }> = [];
+  function ignoreNextOnError(err: unknown): void {
+    const entry = { value: err };
+    ignoredErrors.push(entry);
     if (rawSetTimeout) {
       rawSetTimeout.call(
         globalThis,
         () => {
-          ignoreOnError = Math.max(0, ignoreOnError - 1);
+          const idx = ignoredErrors.indexOf(entry);
+          if (idx >= 0) ignoredErrors.splice(idx, 1);
         },
         0,
       );
     } else {
-      ignoreOnError = 0;
+      ignoredErrors.length = 0;
     }
+  }
+
+  function consumeIgnoredError(errEv: ErrorEvent): boolean {
+    if (ignoredErrors.length === 0) return false;
+    const rawErr = errEv.error;
+    for (let i = 0; i < ignoredErrors.length; i++) {
+      const candidate = ignoredErrors[i].value;
+      if (
+        Object.is(candidate, rawErr) ||
+        (candidate === undefined && rawErr === null && errEv.message === 'Uncaught undefined')
+      ) {
+        ignoredErrors.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
   }
 
   function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism): T {
@@ -89,7 +104,7 @@ export function installHandlers(hooks: HandlerHooks): {
         try {
           return fn.apply(this, args);
         } catch (err) {
-          ignoreNextOnError();
+          ignoreNextOnError(err);
           if (!hooks.wasCaptured(err)) {
             hooks.markCaptured(err);
             hooks.captureException(err, {
@@ -108,10 +123,10 @@ export function installHandlers(hooks: HandlerHooks): {
   if (typeof window !== 'undefined' && nativeAddEventListener && nativeRemoveEventListener) {
     const onError = (ev: Event) => {
       try {
-        if (ignoreOnError > 0) return;
         const errEv = ev as ErrorEvent;
         // Ignore resource loading errors that carry neither error nor message.
         if (!errEv.error && !errEv.message) return;
+        if (consumeIgnoredError(errEv)) return;
         const rawErr = errEv.error;
         if (rawErr && hooks.wasCaptured(rawErr)) return;
 
@@ -253,13 +268,15 @@ export function installHandlers(hooks: HandlerHooks): {
   }
 
   if (etState && nativeAddEventListener && nativeRemoveEventListener) {
+    const delegateAdd = unwrapMarked(EventTarget.prototype.addEventListener, OWN_ADD_MARKER);
+    let active = true;
     const wrappedAdd = function (
       this: EventTarget,
       type: string,
       listener: EventListenerOrEventListenerObject | null,
       options?: boolean | AddEventListenerOptions,
     ) {
-      if (typeof listener === 'function') {
+      if (active && typeof listener === 'function' && !wrappedFlag.has(listener)) {
         let wrapped = wrappedListeners.get(listener);
         if (!wrapped) {
           wrapped = wrapCallback(listener, {
@@ -275,18 +292,41 @@ export function installHandlers(hooks: HandlerHooks): {
           }
           set.add(wrapped);
         }
-        return nativeAddEventListener.call(this, type, wrapped as EventListener, options);
+        return delegateAdd.call(this, type, wrapped as EventListener, options);
       }
-      return nativeAddEventListener.call(this, type, listener, options);
-    };
+      return delegateAdd.call(this, type, listener, options);
+    } as typeof EventTarget.prototype.addEventListener;
+    (wrappedAdd as unknown as Record<symbol, unknown>)[OWN_ADD_MARKER] = delegateAdd;
 
-    EventTarget.prototype.addEventListener = wrappedAdd as typeof EventTarget.prototype.addEventListener;
-    if (EventTarget.prototype.removeEventListener !== etState.removeShim) {
-      EventTarget.prototype.removeEventListener = etState.removeShim;
+    EventTarget.prototype.addEventListener = wrappedAdd;
+
+    const currentRemove = EventTarget.prototype.removeEventListener;
+    if (typeof (currentRemove as unknown as Record<symbol, unknown>)[OWN_REMOVE_MARKER] !== 'function') {
+      const delegateRemove = currentRemove;
+      const removeShim = function (
+        this: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | EventListenerOptions,
+      ) {
+        if (typeof listener === 'function') {
+          const wrappers = etState.allWrappers.get(listener);
+          if (wrappers) {
+            for (const w of wrappers) {
+              delegateRemove.call(this, type, w as EventListener, options);
+            }
+          }
+        }
+        return delegateRemove.call(this, type, listener, options);
+      } as typeof EventTarget.prototype.removeEventListener;
+      (removeShim as unknown as Record<symbol, unknown>)[OWN_REMOVE_MARKER] = delegateRemove;
+      EventTarget.prototype.removeEventListener = removeShim;
     }
+
     cleanups.push(() => {
+      active = false;
       if (EventTarget.prototype.addEventListener === wrappedAdd) {
-        EventTarget.prototype.addEventListener = nativeAddEventListener;
+        EventTarget.prototype.addEventListener = delegateAdd;
       }
     });
   }

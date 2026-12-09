@@ -8,7 +8,7 @@ import { attachDebugMeta, resetDebugIdCache } from '../src/debug-ids-runtime';
 import type { CronitorEvent } from '../src/types';
 
 describe('debug IDs', () => {
-  it('injects deterministic debug IDs idempotently without shifting source map lines', () => {
+  it('injects deterministic debug IDs idempotently and shifts source map lines', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
     try {
       const jsFile = path.join(tmp, 'app.js');
@@ -33,10 +33,11 @@ describe('debug IDs', () => {
       const afterFirstJs = fs.readFileSync(jsFile, 'utf8');
       const afterFirstMap = JSON.parse(fs.readFileSync(hashedMapFile, 'utf8'));
       assert.ok(afterFirstJs.includes('_cronitorDebugIds'));
+      assert.ok(afterFirstJs.indexOf('_cronitorDebugIds') < afterFirstJs.indexOf('function boom'));
       assert.ok(afterFirstJs.includes(`//# debugId=${first[0].debugId}`));
       assert.equal(afterFirstMap.debugId, first[0].debugId);
       assert.equal(afterFirstMap.debug_id, first[0].debugId);
-      assert.equal(afterFirstMap.mappings, 'AAAA,SAASA');
+      assert.equal(afterFirstMap.mappings, ';AAAA,SAASA');
 
       // Re-running must be idempotent: no double injection, same debug ID, identical file contents.
       const second = injectDebugIds({ dir: tmp });
@@ -50,28 +51,43 @@ describe('debug IDs', () => {
     }
   });
 
-  it('appends snippet so "use strict" prologues and hashbangs remain intact', () => {
+  it('preserves "use strict" prologues, hashbangs, and shifts sectioned source maps', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-strict-'));
     try {
       const strictFile = path.join(tmp, 'strict.js');
       const cliFile = path.join(tmp, 'cli.cjs');
       fs.writeFileSync(strictFile, '"use strict";\nexport const x = 1;\n//# sourceMappingURL=strict.js.map\n', 'utf8');
-      fs.writeFileSync(strictFile + '.map', JSON.stringify({ version: 3, sources: [], mappings: 'AAAA' }), 'utf8');
+      fs.writeFileSync(
+        strictFile + '.map',
+        JSON.stringify({
+          version: 3,
+          sections: [
+            { offset: { line: 0, column: 0 }, map: { version: 3, sources: ['a.js'], mappings: 'AAAA' } },
+            { offset: { line: 1, column: 0 }, map: { version: 3, sources: ['b.js'], mappings: 'AAAA' } },
+          ],
+        }),
+        'utf8',
+      );
       fs.writeFileSync(cliFile, '#!/usr/bin/env node\n"use strict";\nconsole.log("ok");\n', 'utf8');
-      fs.writeFileSync(cliFile + '.map', JSON.stringify({ version: 3, sources: [], mappings: 'AAAA' }), 'utf8');
+      fs.writeFileSync(cliFile + '.map', JSON.stringify({ version: 3, sources: [], mappings: 'AAAA;CCCC;EEEE' }), 'utf8');
 
       const results = injectDebugIds({ files: [strictFile, cliFile] });
       assert.equal(results.length, 2);
 
       const strictOut = fs.readFileSync(strictFile, 'utf8');
-      assert.ok(strictOut.startsWith('"use strict";\n'));
-      assert.ok(strictOut.indexOf('_cronitorDebugIds') < strictOut.indexOf('//# sourceMappingURL='));
+      assert.ok(strictOut.startsWith('"use strict";!function()'));
+      assert.ok(strictOut.indexOf('_cronitorDebugIds') < strictOut.indexOf('export const x'));
       assert.ok(strictOut.indexOf('//# sourceMappingURL=') < strictOut.indexOf('//# debugId='));
+      const strictMap = JSON.parse(fs.readFileSync(strictFile + '.map', 'utf8'));
+      assert.equal(strictMap.sections[0].offset.line, 1);
+      assert.equal(strictMap.sections[1].offset.line, 2);
 
       const cliOut = fs.readFileSync(cliFile, 'utf8');
-      assert.ok(cliOut.startsWith('#!/usr/bin/env node\n"use strict";\n'));
-      assert.ok(cliOut.includes('_cronitorDebugIds'));
+      assert.ok(cliOut.startsWith('#!/usr/bin/env node\n"use strict";!function()'));
+      assert.ok(cliOut.indexOf('_cronitorDebugIds') < cliOut.indexOf('console.log'));
       assert.ok(cliOut.includes(`//# debugId=${results[1].debugId}`));
+      const cliMap = JSON.parse(fs.readFileSync(cliFile + '.map', 'utf8'));
+      assert.equal(cliMap.mappings, 'AAAA;;CCCC;EEEE');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

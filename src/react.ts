@@ -75,9 +75,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     registerReactContext(client);
 
     const handled = this.props.handled ?? Boolean(this.props.fallback);
-    let eventId: string | null = _getCapturedEventId(error);
+    const previousEventId = _getCapturedEventId(error);
+    let eventId: string | null = previousEventId;
     if (!_wasCaptured(error)) {
-      eventId = withScope((scope) => {
+      const capturedId = withScope((scope) => {
         if (React.version) {
           scope.setContext('react', { version: React.version });
         }
@@ -95,6 +96,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         _markCaptured(error, id);
         return id;
       });
+      eventId = capturedId ?? previousEventId;
     } else if (!eventId) {
       eventId = lastEventId();
     }
@@ -149,10 +151,11 @@ export function reactErrorHandler(
     const client = _getActiveClient();
     registerReactContext(client);
 
-    let eventId: string | null = _getCapturedEventId(error);
+    const previousEventId = _getCapturedEventId(error);
+    let eventId: string | null = previousEventId;
     if (!_wasCaptured(error)) {
       const handled = Boolean(callback);
-      eventId = withScope((scope) => {
+      const capturedId = withScope((scope) => {
         if (React.version) {
           scope.setContext('react', { version: React.version });
         }
@@ -166,6 +169,7 @@ export function reactErrorHandler(
         _markCaptured(error, id);
         return id;
       });
+      eventId = capturedId ?? previousEventId;
     } else if (!eventId) {
       eventId = lastEventId();
     }

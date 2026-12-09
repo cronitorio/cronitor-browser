@@ -35,11 +35,13 @@ const MAX_VALUE_LEN = 4000;
 const CAPTURED_SYMBOL = Symbol.for('cronitor.browser.captured');
 const CAPTURED_EVENT_ID_SYMBOL = Symbol.for('cronitor.browser.capturedEventId');
 const GLOBAL_STATE_KEY = Symbol.for('cronitor.browser.state');
+const PRIMITIVE_CAPTURE_TTL_MS = 2000;
 
 interface GlobalSdkState {
   client: CronitorClient | null;
   captured: WeakSet<object>;
   capturedEventIds: WeakMap<object, string>;
+  lastCapturedPrimitive: { value: unknown; eventId: string; ts: number } | null;
 }
 
 function getGlobalState(): GlobalSdkState {
@@ -49,6 +51,7 @@ function getGlobalState(): GlobalSdkState {
       client: null,
       captured: new WeakSet<object>(),
       capturedEventIds: new WeakMap<object, string>(),
+      lastCapturedPrimitive: null,
     };
   }
   return g[GLOBAL_STATE_KEY]!;
@@ -59,12 +62,19 @@ export function getActiveClient(): CronitorClient | null {
 }
 
 export function setActiveClient(client: CronitorClient | null): void {
-  getGlobalState().client = client;
+  const state = getGlobalState();
+  state.client = client;
+  state.lastCapturedPrimitive = null;
 }
 
 export function markCaptured(err: unknown, eventId?: string | null): void {
-  if (!err || typeof err !== 'object') return;
   const state = getGlobalState();
+  if (!err || typeof err !== 'object') {
+    if (eventId) {
+      state.lastCapturedPrimitive = { value: err, eventId, ts: Date.now() };
+    }
+    return;
+  }
   state.captured.add(err);
   if (eventId) {
     state.capturedEventIds.set(err, eventId);
@@ -98,8 +108,15 @@ export function wasCaptured(err: unknown): boolean {
 }
 
 export function getCapturedEventId(err: unknown): string | null {
-  if (!err || typeof err !== 'object') return null;
-  const id = getGlobalState().capturedEventIds.get(err);
+  const state = getGlobalState();
+  if (!err || typeof err !== 'object') {
+    const last = state.lastCapturedPrimitive;
+    if (last && Object.is(last.value, err) && Date.now() - last.ts <= PRIMITIVE_CAPTURE_TTL_MS) {
+      return last.eventId;
+    }
+    return null;
+  }
+  const id = state.capturedEventIds.get(err);
   if (id) return id;
   try {
     const symId = (err as Record<symbol, unknown>)[CAPTURED_EVENT_ID_SYMBOL];
@@ -292,6 +309,7 @@ export class CronitorClient {
       customTransport: options.transport,
       nativeFetch,
       nativeWarn: this.nativeWarn,
+      nativeSetTimeout: this.nativeSetTimeout,
     });
 
     this.integrations.push('EventFilters', 'LinkedErrors');
