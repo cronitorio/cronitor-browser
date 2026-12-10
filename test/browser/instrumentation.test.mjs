@@ -2,7 +2,7 @@
 // handed back when the SDK is closed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { useBrowser } from './harness.mjs';
+import { INGEST_KEY, primaryException, useBrowser } from './harness.mjs';
 
 const suite = useBrowser({
   routes: {
@@ -256,4 +256,41 @@ test('a callback registered before close() still runs after it, and its error is
 
   assert.deepEqual(await ctx.page.evaluate(() => [window.clicks, window.sends]), [1, 0]);
   assert.equal(ctx.pageErrors[0].message, 'thrown after close');
+});
+
+test('a listener registered under an earlier init() still reports its errors', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ environment: 'first' });
+  await ctx.page.evaluate(() => {
+    window.app.listen(document.getElementById('save'), 'click', () => window.app.throwError('old listener'));
+  });
+  await ctx.init({ environment: 'second' });
+
+  await ctx.page.click('#save');
+  await ctx.waitForPageErrors(1);
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 1);
+  assert.equal(primaryException(events[0]).value, 'old listener');
+  assert.equal(events[0].environment, 'second');
+  assert.equal(primaryException(events[0]).mechanism.handled, false);
+});
+
+test('a timer started under an earlier init() still reports its error', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ environment: 'first' });
+
+  await ctx.page.evaluate(
+    ([ingestKey, ingestUrl]) => {
+      window.app.scheduleTimeout(() => window.app.throwError('old timer'));
+      window.Cronitor.init({ ingestKey, ingestUrl, environment: 'second' });
+    },
+    [INGEST_KEY, ctx.sink.url],
+  );
+  await ctx.waitForPageErrors(1);
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 1);
+  assert.equal(primaryException(events[0]).value, 'old timer');
+  assert.equal(events[0].environment, 'second');
 });

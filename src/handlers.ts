@@ -56,6 +56,8 @@ export function installHandlers(hooks: HandlerHooks): {
 } {
   const cleanups: Array<() => void> = [];
   const wrappedListeners = new WeakMap<Function, Function>();
+  // False after teardown. Callbacks wrapped by this installation can outlive it.
+  let installed = true;
 
   const etState = getEventTargetState();
   const wrappedFlag = etState ? etState.wrappedFlag : new WeakSet<Function>();
@@ -104,6 +106,9 @@ export function installHandlers(hooks: HandlerHooks): {
         try {
           return fn.apply(this, args);
         } catch (err) {
+          // After teardown the client behind `hooks` is closed. Marking the error as captured
+          // here would hide it from the handlers of a later init().
+          if (!installed) throw err;
           ignoreNextOnError(err);
           if (!hooks.wasCaptured(err)) {
             hooks.markCaptured(err);
@@ -362,6 +367,7 @@ export function installHandlers(hooks: HandlerHooks): {
     nativeAddEventListener,
     nativeRemoveEventListener,
     teardown: () => {
+      installed = false;
       for (let i = cleanups.length - 1; i >= 0; i--) {
         try {
           cleanups[i]();
