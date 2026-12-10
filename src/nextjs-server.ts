@@ -34,6 +34,12 @@ const IP_HEADERS = new Set([
   'x-vercel-proxied-for',
   'fly-client-ip',
 ]);
+// Headers that carry the address of the client or of the proxies in between:
+// x-forwarded-*, via, x-envoy-external-address, x-azure-clientip,
+// cf-connecting-ipv6 and the like. Proxies and CDNs each have their own, so
+// the name is also matched by its parts (the same rule as the Node.js SDK).
+const CLIENT_ADDRESS_HEADER_RE =
+  /(?:^|-)(?:forwarded|via|remote|addr|address|ip(?:s|v4|v6|addr|address|country)?|[a-z]*(?:client|socket|remote|real|user)ip)(?:-|$)/;
 const SENSITIVE_NAME_RE =
   /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key|jwt|bearer|sso|saml|credentials|sid|identity)/i;
 
@@ -117,7 +123,7 @@ function filterRequestHeaders(rawHeaders: Record<string, string | string[] | und
     const val = rawHeaders[key];
     if (val === undefined) continue;
     const lower = key.toLowerCase();
-    if (IP_HEADERS.has(lower)) continue;
+    if (IP_HEADERS.has(lower) || CLIENT_ADDRESS_HEADER_RE.test(lower)) continue;
     if (SENSITIVE_NAME_RE.test(lower)) {
       out[lower] = '[Filtered]';
     } else if (lower === 'referer') {
@@ -152,6 +158,21 @@ function filterQueryString(rawQuery: string): string {
     .join('&');
 }
 
+/** First value of a request header, whatever the case of its name. */
+function firstHeaderValue(
+  rawHeaders: Record<string, string | string[] | undefined> | undefined,
+  name: string,
+): string {
+  if (!rawHeaders || typeof rawHeaders !== 'object') return '';
+  for (const key of Object.keys(rawHeaders)) {
+    if (key.toLowerCase() !== name) continue;
+    const val = rawHeaders[key];
+    const text = Array.isArray(val) ? val[0] : val;
+    if (typeof text === 'string') return text.split(',')[0].trim();
+  }
+  return '';
+}
+
 /** Filters the query string of a URL the same way as the query string of the request. */
 function filterUrlQuery(rawUrl: string): string {
   const qIdx = rawUrl.indexOf('?');
@@ -168,8 +189,10 @@ function buildNextRequestInfo(request: NextRequestInfo): RequestInfo {
   const pathOnly = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
   const queryString = qIdx >= 0 ? filterQueryString(rawPath.slice(qIdx + 1)) : undefined;
   const safePath = queryString !== undefined ? `${pathOnly}?${queryString}` : pathOnly;
-  const host = headers['x-forwarded-host'] || headers['host'];
-  const proto = headers['x-forwarded-proto'] || 'http';
+  // The forwarding headers are not sent, but they still say how the request
+  // reached the application.
+  const host = firstHeaderValue(request.headers, 'x-forwarded-host') || firstHeaderValue(request.headers, 'host');
+  const proto = firstHeaderValue(request.headers, 'x-forwarded-proto') || 'http';
   const url = host ? `${proto}://${host}${safePath}` : safePath;
 
   const info: RequestInfo = {

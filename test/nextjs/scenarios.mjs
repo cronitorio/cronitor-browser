@@ -19,6 +19,7 @@ const SECRETS = {
   apiKey: 'apikey-secret-5d1f',
   queryToken: 'query-secret-5d1f',
   ipPrefix: '203.0.113.',
+  ipv6Prefix: '2001:db8:',
 };
 const SENSITIVE_HEADERS = {
   Cookie: `session=${SECRETS.cookie}; theme=dark`,
@@ -29,11 +30,34 @@ const SENSITIVE_HEADERS = {
   Forwarded: 'for=203.0.113.9;proto=https',
   'CF-Connecting-IP': '203.0.113.10',
   'True-Client-IP': '203.0.113.11',
+  // Proxies and CDNs each have their own header for the client address.
+  'X-Original-Forwarded-For': '203.0.113.12',
+  'X-Envoy-External-Address': '203.0.113.13',
+  'X-Azure-ClientIP': '203.0.113.14',
+  'X-Appengine-User-IP': '203.0.113.15',
+  'CF-Connecting-IPv6': '2001:db8::16',
+  Via: '1.1 203.0.113.17',
   // The page the request came from, with the same secret in its query string.
   Referer: `https://app.example/checkout?step=2&token=${SECRETS.queryToken}`,
   'User-Agent': 'cronitor-nextjs-fixture/1.0',
 };
-const IP_HEADER_NAMES = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'cf-connecting-ip', 'true-client-ip'];
+const IP_HEADER_NAMES = [
+  'x-forwarded-for',
+  'x-real-ip',
+  'forwarded',
+  'cf-connecting-ip',
+  'true-client-ip',
+  'x-original-forwarded-for',
+  'x-envoy-external-address',
+  'x-azure-clientip',
+  'x-appengine-user-ip',
+  'cf-connecting-ipv6',
+  'via',
+  // Next.js adds these three to every request. They describe the proxy chain.
+  'x-forwarded-host',
+  'x-forwarded-port',
+  'x-forwarded-proto',
+];
 
 const RUNTIMES = {
   node: { tag: 'nodejs', contextName: 'node', platform: 'node', label: 'Node.js runtime' },
