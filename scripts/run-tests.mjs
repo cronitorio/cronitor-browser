@@ -1,7 +1,7 @@
 import * as esbuild from 'esbuild';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runNodeTests } from './lib/run-node-tests.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const testDir = path.join(root, 'test');
@@ -15,8 +15,8 @@ const files = fs.readdirSync(testDir)
   .map((f) => path.join(testDir, f));
 
 if (files.length === 0) {
-  console.log('No test files found.');
-  process.exit(0);
+  console.error('No test files found.');
+  process.exit(1);
 }
 
 await esbuild.build({
@@ -38,8 +38,10 @@ const built = fs.readdirSync(outDir)
   .filter((f) => f.endsWith('.test.mjs'))
   .map((f) => path.join(outDir, f));
 
+let status = 1;
 try {
-  execFileSync(process.execPath, ['--test', ...built], { cwd: root, stdio: 'inherit' });
+  status = runNodeTests(built, { cwd: root, label: 'the unit tests' });
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }
+process.exit(status);
