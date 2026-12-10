@@ -21,6 +21,8 @@ export async function startSink({ saveDir } = {}) {
   /** Every request the sink received, in arrival order. */
   const requests = [];
   const waiters = new Set();
+  /** How long the sink holds its answer back (a slow ingest). The request is recorded at once. */
+  let responseDelayMs = 0;
 
   const notify = () => {
     for (const check of waiters) check();
@@ -44,7 +46,19 @@ export async function startSink({ saveDir } = {}) {
         envelope: null,
         event: null,
         parseError: null,
+        /** True once the sender has received the whole answer. */
+        answered: false,
+        /** True when the sender closed the connection before the answer. */
+        aborted: false,
       };
+      res.on('finish', () => {
+        record.answered = true;
+        notify();
+      });
+      res.on('close', () => {
+        if (!record.answered) record.aborted = true;
+        notify();
+      });
       if (req.method === 'POST') {
         try {
           record.envelope = parseEnvelope(raw);
@@ -74,13 +88,18 @@ export async function startSink({ saveDir } = {}) {
         );
       }
       // Same answer as the real ingest edge: 200 with the event id, CORS open.
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      });
-      res.end(JSON.stringify({ id: record.event?.event_id ?? null }));
+      const answer = () => {
+        if (res.destroyed) return;
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': '*',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        });
+        res.end(JSON.stringify({ id: record.event?.event_id ?? null }));
+      };
+      if (responseDelayMs > 0) setTimeout(answer, responseDelayMs);
+      else answer();
       notify();
     });
   });
@@ -124,12 +143,53 @@ export async function startSink({ saveDir } = {}) {
     });
   }
 
+  /**
+   * Resolves with the matching requests once `count` of them exist and the
+   * sender of each has received its answer: the deliveries are complete.
+   */
+  function waitForAnswered(sid, count = 1, timeoutMs = 10_000) {
+    return new Promise((resolve, reject) => {
+      let timer;
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(check);
+      };
+      const check = () => {
+        const found = matching(sid);
+        const aborted = found.filter((r) => r.aborted);
+        if (aborted.length > 0) {
+          done();
+          reject(new Error(`the sender closed ${aborted.length} delivery connection(s) for "${sid}" before the sink answered`));
+        } else if (found.length >= count && found.every((r) => r.answered)) {
+          done();
+          resolve(found);
+        }
+      };
+      timer = setTimeout(() => {
+        waiters.delete(check);
+        const found = matching(sid);
+        reject(
+          new Error(
+            `${found.filter((r) => r.answered).length} of ${count} expected delivery(ies) for "${sid}" were complete ` +
+              `within ${timeoutMs} ms (${found.length} received)`,
+          ),
+        );
+      }, timeoutMs);
+      waiters.add(check);
+      check();
+    });
+  }
+
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     requests,
     matching,
     waitFor,
+    waitForAnswered,
+    setResponseDelay: (ms) => {
+      responseDelayMs = ms;
+    },
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections?.();

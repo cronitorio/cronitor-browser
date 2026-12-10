@@ -571,6 +571,69 @@ const repeatedScenarios = [
   },
 ];
 
+// ---- slow ingest -------------------------------------------------------------------
+//
+// Next.js awaits `onRequestError` before it answers a failing route handler,
+// API route or Pages Router page. The hook must not wait for the ingest, and
+// the event must arrive all the same.
+
+const SLOW_INGEST_MS = 1_500;
+// Far below the delay of the sink, far above what a response takes (some 20 ms).
+const PROMPT_RESPONSE_MS = 750;
+
+async function timedRequest(ctx, pathname, sid) {
+  const started = Date.now();
+  const res = await request(ctx, pathname, { sid });
+  return { res, ms: Date.now() - started };
+}
+
+function slowIngestScenario(runtime, cases) {
+  const rt = RUNTIMES[runtime];
+  return {
+    id: `server-slow-ingest-${runtime}`,
+    title: `a slow ingest does not hold failing responses back, and the events are delivered (${rt.label})`,
+    requires: runtime === 'edge' ? ['onRequestError', 'edgeRequestContext'] : ['onRequestError'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = cases.length;
+      sink.setResponseDelay(SLOW_INGEST_MS);
+      try {
+        for (const { name, path } of cases) {
+          const { res, ms } = await timedRequest(ctx, path, `${sid}-${name}`);
+          t.ok(res.status >= 200, `${name}: no response`);
+          t.ok(ms < PROMPT_RESPONSE_MS, `${name}: the response took ${ms} ms while the ingest needs ${SLOW_INGEST_MS} ms to answer`);
+        }
+        // Every delivery completes: the sink answered and the SDK was still
+        // there to read the answer.
+        const records = await sink.waitForAnswered(sid, cases.length, SLOW_INGEST_MS + 8_000);
+        for (const { name, hookRuntime } of cases) {
+          const record = eventWith(records, `${sid}-${name}`);
+          if (!t.ok(record, `${name}: no event`)) continue;
+          t.equal(primaryException(record.event)?.mechanism?.type, 'auto.function.nextjs.on_request_error', `${name}: mechanism.type`);
+          t.equal(record.event.tags?.runtime, RUNTIMES[hookRuntime].tag, `${name}: tags.runtime`);
+        }
+      } finally {
+        sink.setResponseDelay(0);
+      }
+    },
+  };
+}
+
+const slowIngestScenarios = [
+  slowIngestScenario('node', [
+    { name: 'route', path: '/api/node/throw', hookRuntime: 'node' },
+    { name: 'pages-api', path: '/api/pages-node/throw', hookRuntime: 'node' },
+    { name: 'gssp', path: '/gssp-node', hookRuntime: 'node' },
+  ]),
+  // On the Edge runtime the hook hands the delivery to the `waitUntil` of the
+  // request (Next.js 15 and later) instead of waiting for it.
+  slowIngestScenario('edge', [
+    { name: 'gssp', path: '/gssp-edge', hookRuntime: 'edge' },
+    { name: 'middleware', path: '/mw/throw', hookRuntime: 'edge' },
+    { name: 'rsc', path: '/rsc/edge/throw', hookRuntime: 'edge' },
+  ]),
+];
+
 const controlFlowScenarios = [
   {
     id: 'app-not-found',
@@ -943,6 +1006,7 @@ export const scenarios = [
   ...scopeScenarios('node'),
   ...scopeScenarios('edge'),
   ...repeatedScenarios,
+  ...slowIngestScenarios,
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,

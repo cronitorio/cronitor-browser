@@ -149,6 +149,22 @@ export async function GET() {
 - **Repeated errors.** On the server every failing request produces its own event, also when the error is the same as the one before. One error object is reported once: if a handler passes an error to `captureException` and throws it again, `onRequestError` does not send it a second time. `dedupe: false` turns this off.
 - Under `next start`, an error thrown by an Edge route handler is reported by the Node.js copy of the SDK (see below). That copy does not see what the handler set in the Edge runtime: the event carries the process-wide data only.
 
+#### Delivery and response time on the server
+
+`onRequestError` does not hold a failing response back while the event is delivered:
+
+- Under `next start` on the Node.js runtime the server process stays alive, and the event is delivered in the background.
+- Where the platform has a `waitUntil` for the request (the Edge runtime of Next.js 15+, Vercel), the SDK hands every delivery to it, from the hook and from your own `captureException` and `captureMessage` calls. The platform keeps the function alive until the event is delivered.
+- On the Edge runtime without `waitUntil` the hook waits for its own delivery, 2 seconds at most.
+- A serverless Node.js platform without `waitUntil` can freeze the process as soon as the response is sent. There, wait in your own hook:
+
+  ```js
+  export async function onRequestError(...args) {
+    await Cronitor.onRequestError(...args);
+    await Cronitor.flush(2000);
+  }
+  ```
+
 ## Options
 
 | Option | Type | Default | Description |

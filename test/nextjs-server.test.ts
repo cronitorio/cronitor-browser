@@ -352,3 +352,90 @@ describe('Next.js server entry: duplicates', () => {
     assert.equal(events.length, 2);
   });
 });
+
+describe('Next.js server entry: delivery and the response', () => {
+  /**
+   * A transport whose deliveries stay open until `answer()`. The delivery of
+   * the message 'stuck' stays open until `answerAll()`.
+   */
+  function slowIngest() {
+    const open: Array<() => void> = [];
+    const stuck: Array<() => void> = [];
+    const events: CronitorEvent[] = [];
+    Cronitor.init({
+      ingestKey: INGEST_KEY,
+      transport: (request) =>
+        new Promise((resolve) => {
+          events.push(request.event);
+          (request.event.message === 'stuck' ? stuck : open).push(() => resolve({ status: 200 }));
+        }),
+    });
+    const answer = () => open.splice(0).forEach((resolve) => resolve());
+    return {
+      events,
+      answer,
+      answerAll: () => {
+        answer();
+        stuck.splice(0).forEach((resolve) => resolve());
+      },
+    };
+  }
+
+  const elapsed = async (work: () => Promise<unknown>): Promise<number> => {
+    const started = Date.now();
+    await work();
+    return Date.now() - started;
+  };
+
+  it('onRequestError does not wait for the delivery on the Node.js runtime', async () => {
+    const ingest = slowIngest();
+    try {
+      const ms = await elapsed(() => Cronitor.onRequestError(new Error('boom'), REQUEST, CONTEXT));
+      assert.ok(ms < 200, `the hook took ${ms} ms`);
+      assert.equal(ingest.events.length, 1, 'the delivery has started');
+    } finally {
+      ingest.answer();
+    }
+  });
+
+  it("hands every delivery to the platform's waitUntil and does not wait itself", async () => {
+    const held: Array<Promise<unknown>> = [];
+    const requestContext = { waitUntil: (promise: Promise<unknown>) => void held.push(promise) };
+    globals[NEXT_REQUEST_CONTEXT] = { get: () => requestContext };
+    const ingest = slowIngest();
+    try {
+      const ms = await elapsed(() => Cronitor.onRequestError(new Error('boom'), REQUEST, CONTEXT));
+      assert.ok(ms < 200, `the hook took ${ms} ms`);
+      Cronitor.captureMessage('manual');
+      assert.equal(held.length, 2, 'one waitUntil call per event');
+
+      let settled = false;
+      void Promise.all(held).then(() => (settled = true));
+      await sleep(20);
+      assert.equal(settled, false, 'the promises are open while the ingest has not answered');
+      ingest.answer();
+      await Promise.all(held);
+    } finally {
+      ingest.answer();
+    }
+  });
+
+  it('on the Edge runtime without waitUntil, onRequestError waits for its own delivery, for 2 s at most', async () => {
+    const edge = globalThis as { EdgeRuntime?: string };
+    edge.EdgeRuntime = 'edge-runtime';
+    const ingest = slowIngest();
+    try {
+      // An older delivery that does not complete must not hold the next one back.
+      Cronitor.captureMessage('stuck');
+      setTimeout(() => ingest.answer(), 100);
+      const answered = await elapsed(() => Cronitor.onRequestError(new Error('first'), REQUEST, CONTEXT));
+      assert.ok(answered >= 90 && answered < 1000, `the hook took ${answered} ms for a delivery of 100 ms`);
+
+      const hanging = await elapsed(() => Cronitor.onRequestError(new Error('second'), REQUEST, CONTEXT));
+      assert.ok(hanging >= 1900 && hanging < 3000, `the hook took ${hanging} ms for a delivery that hangs`);
+    } finally {
+      ingest.answerAll();
+      delete edge.EdgeRuntime;
+    }
+  });
+});

@@ -51,6 +51,10 @@ const NEXT_SERVER_PATH_RE = /(?:^|[/\\])\.next[/\\](server[/\\].+)$/;
 // the request's `waitUntil` from it.
 const NEXT_REQUEST_CONTEXT = Symbol.for('@next/request-context');
 
+// How long onRequestError holds a response for its delivery where nothing
+// else keeps the request alive (Edge runtime without waitUntil).
+const EDGE_DELIVERY_WAIT_MS = 2000;
+
 /** The part of AsyncLocalStorage that the SDK uses. */
 interface AsyncStorage<T> {
   getStore(): T | undefined;
@@ -111,6 +115,26 @@ function nodeBuiltin(name: string): Record<string, unknown> | undefined {
     return (proc.getBuiltinModule(name) as Record<string, unknown> | undefined) || undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Asks the platform to keep the current request alive until `delivery` has
+ * settled, also after the response was sent. Next.js and Vercel publish the
+ * request's `waitUntil` in the request context; Next.js uses the same one for
+ * `after()`. Returns false where there is none (`next start` on the Node.js
+ * runtime, where the process stays alive anyway).
+ */
+function extendRequestLifetime(delivery: Promise<unknown>): boolean {
+  try {
+    const holder = (globalThis as Record<symbol, { get?: () => unknown } | undefined>)[NEXT_REQUEST_CONTEXT];
+    if (!holder || typeof holder.get !== 'function') return false;
+    const request = holder.get() as { waitUntil?: (promise: Promise<unknown>) => void } | undefined;
+    if (!request || typeof request.waitUntil !== 'function') return false;
+    request.waitUntil(delivery);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -279,6 +303,8 @@ class NextServerClient {
   private transport: BrowserTransport | null = null;
   private _lastEventId: string | null = null;
   private pendingTasks = new Set<Promise<void>>();
+  /** The delivery that the last capture call started, for onRequestError. */
+  public lastDelivery: { done: Promise<void>; extended: boolean } | null = null;
 
   constructor(options: CronitorBrowserOptions) {
     this.options = options;
@@ -470,6 +496,7 @@ class NextServerClient {
             this.pendingTasks.delete(pending);
           });
         this.pendingTasks.add(pending);
+        this.lastDelivery = { done: pending, extended: extendRequestLifetime(pending) };
         return event.event_id;
       }
       if (!modified) return null;
@@ -483,6 +510,7 @@ class NextServerClient {
         this.pendingTasks.delete(tracked);
       });
       this.pendingTasks.add(tracked);
+      this.lastDelivery = { done: tracked, extended: extendRequestLifetime(tracked) };
     }
     return event.event_id;
   }
@@ -744,7 +772,17 @@ export function lastEventId(): string | null {
 
 /**
  * Next.js instrumentation.js onRequestError hook for both Node.js and Edge runtimes.
- * Awaits envelope delivery so the edge runtime does not drop the request.
+ *
+ * Next.js awaits the hook before it answers a failing route handler or Pages
+ * Router request, so the hook must not wait for the ingest:
+ * - where the platform has a `waitUntil` (Edge runtime of Next.js 15+,
+ *   Vercel), the delivery is handed to it and the hook returns;
+ * - on the Node.js runtime without one (`next start`) the process stays
+ *   alive and the delivery completes in the background;
+ * - only on the Edge runtime without `waitUntil` the hook waits, for this
+ *   one delivery and for EDGE_DELIVERY_WAIT_MS at most: nothing else would
+ *   keep the request alive.
+ *
  * Resolves with nothing, like Next.js's `Instrumentation.onRequestError` type
  * requires: a hook that resolves with a value is not assignable to it.
  */
@@ -773,7 +811,7 @@ export async function onRequestError(
   if (context?.renderSource) nextjsCtx.render_source = context.renderSource;
   if (context?.revalidateReason) nextjsCtx.revalidate_reason = context.revalidateReason;
 
-  client.captureException(error, {
+  const hint: EventHint = {
     mechanism: {
       type: 'auto.function.nextjs.on_request_error',
       handled: false,
@@ -783,9 +821,22 @@ export async function onRequestError(
       nextjs: nextjsCtx,
     },
     captureContext: { transaction: `${method} ${route}` },
-  });
+  };
+  client.lastDelivery = null;
+  client.captureException(error, hint);
+  // Set by the capture call above, before any other code could run.
+  const delivery = client.lastDelivery as { done: Promise<void>; extended: boolean } | null;
+  if (!delivery || delivery.extended || !isEdgeRuntime()) return;
 
-  await client.flush(2000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, EDGE_DELIVERY_WAIT_MS);
+  });
+  try {
+    await Promise.race([delivery.done, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export type {
