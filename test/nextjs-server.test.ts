@@ -50,6 +50,17 @@ function runChild(mode: string) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, events };
 }
 const NEXT_REQUEST_CONTEXT = Symbol.for('@next/request-context');
+
+// process.getBuiltinModule (Node.js 20.16+, 22.3+) is how the SDK reaches node:async_hooks and
+// node:diagnostics_channel without a static import. Without it (Node.js 18) the SDK finds
+// AsyncLocalStorage only as the global that Next.js publishes in both of its runtimes, and it
+// cannot see the start of an HTTP request.
+const HAS_BUILTIN_MODULE = typeof (process as { getBuiltinModule?: unknown }).getBuiltinModule === 'function';
+const alsGlobal = globalThis as { AsyncLocalStorage?: unknown };
+if (!CHILD_MODE && !HAS_BUILTIN_MODULE && typeof alsGlobal.AsyncLocalStorage !== 'function') {
+  // Do what Next.js does, so that the tests run in the state the SDK meets under Next.js.
+  alsGlobal.AsyncLocalStorage = AsyncLocalStorage;
+}
 const globals = globalThis as Record<symbol, unknown>;
 
 /** Initialises the SDK with a transport that keeps the events in memory. */
@@ -168,7 +179,10 @@ suite('Next.js server entry: scope per request', () => {
     assert.deepEqual(outside?.contexts?.deployment, { id: 'd-1' });
   });
 
-  it('gives every request of a Node.js HTTP server its own scope, also for onRequestError', async () => {
+  const needsRequestStart = HAS_BUILTIN_MODULE
+    ? {}
+    : { skip: 'needs node:diagnostics_channel through process.getBuiltinModule (Node.js 20.16+ or 22.3+)' };
+  it('gives every request of a Node.js HTTP server its own scope, also for onRequestError', needsRequestStart, async () => {
     const events = start();
     await sleep();
     const meet = meetingPoint(2);
@@ -323,7 +337,9 @@ suite('Next.js server entry: scope per request', () => {
     const warnings = captureWarnings();
     const proc = process as { getBuiltinModule?: unknown };
     const original = proc.getBuiltinModule;
+    const originalGlobal = alsGlobal.AsyncLocalStorage;
     proc.getBuiltinModule = undefined;
+    delete alsGlobal.AsyncLocalStorage;
     try {
       const events = start();
       await sleep();
@@ -354,6 +370,76 @@ suite('Next.js server entry: scope per request', () => {
       assert.equal(warnings.lines.length, 1);
     } finally {
       proc.getBuiltinModule = original;
+      if (originalGlobal !== undefined) alsGlobal.AsyncLocalStorage = originalGlobal;
+      warnings.restore();
+    }
+  });
+
+  it('without process.getBuiltinModule (Node.js 18 under Next.js): a request gets no scope of its own, and nothing crosses', async () => {
+    const warnings = captureWarnings();
+    const proc = process as { getBuiltinModule?: unknown };
+    const original = proc.getBuiltinModule;
+    const originalGlobal = alsGlobal.AsyncLocalStorage;
+    proc.getBuiltinModule = undefined;
+    alsGlobal.AsyncLocalStorage = AsyncLocalStorage; // as Next.js publishes it
+    let server: http.Server | undefined;
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    try {
+      const events = start();
+      await sleep();
+      const meet = meetingPoint(2);
+      const handle = async (who: string): Promise<void> => {
+        await sleep(1);
+        Cronitor.setUser({ id: who });
+        Cronitor.setTag('who', who);
+        Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+        await meet();
+        Cronitor.captureMessage(`message ${who}`);
+        // withScope still isolates, across await, because AsyncLocalStorage is there.
+        await Cronitor.withScope(async () => {
+          Cronitor.setTag('scoped', who);
+          await sleep(1);
+          Cronitor.captureMessage(`scoped ${who}`);
+        });
+      };
+      server = http.createServer((req, res) => {
+        const who = new URL(req.url ?? '/', 'http://localhost').searchParams.get('who') ?? 'nobody';
+        handle(who).then(() => res.end('ok'));
+      });
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as { port: number };
+      const get = (path: string) =>
+        new Promise<void>((resolve, reject) => {
+          http
+            .get({ host: '127.0.0.1', port, path, agent }, (res) => {
+              res.resume();
+              res.on('end', resolve);
+            })
+            .on('error', reject);
+        });
+      await Promise.all([get('/?who=alice'), get('/?who=bob')]);
+      await Cronitor.flush();
+
+      for (const who of ['alice', 'bob']) {
+        // The writes outside withScope belong to no request the SDK can see: ignored, not shared.
+        const plain = byMessage(events, `message ${who}`);
+        assert.ok(plain, `event of ${who}`);
+        assert.equal(plain.user, undefined);
+        assert.deepEqual(plain.tags, { runtime: 'nodejs' });
+        assert.equal(plain.breadcrumbs, undefined);
+        const scoped = byMessage(events, `scoped ${who}`);
+        assert.ok(scoped, `scoped event of ${who}`);
+        assert.deepEqual(scoped.tags, { runtime: 'nodejs', scoped: who });
+        assert.equal(scoped.user, undefined);
+      }
+      assert.equal(events.length, 4);
+      assert.equal(warnings.lines.length, 1, warnings.lines.join('\n'));
+    } finally {
+      agent.destroy();
+      if (server) await new Promise((resolve) => server!.close(resolve));
+      proc.getBuiltinModule = original;
+      if (originalGlobal === undefined) delete alsGlobal.AsyncLocalStorage;
+      else alsGlobal.AsyncLocalStorage = originalGlobal;
       warnings.restore();
     }
   });
