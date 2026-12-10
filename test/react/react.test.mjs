@@ -15,9 +15,9 @@ const BOUNDARY = 'auto.function.react.error_boundary';
 const ROOT_HANDLER = 'auto.function.react.error_handler';
 const HAS_ROOT_HANDLERS = REACT_MAJOR >= 19;
 
-async function openApp(t, mode, scenario, rootOptions = 'none') {
+async function openApp(t, mode, scenario, rootOptions = 'none', sdkOptions = {}) {
   const ctx = await suite.open(t, { path: `/${mode}/`, ready: () => Boolean(window.testApp) });
-  await ctx.init();
+  await ctx.init(sdkOptions);
   await ctx.page.evaluate(([name, options]) => window.testApp.mount(name, options), [scenario, rootOptions]);
   return ctx;
 }
@@ -286,6 +286,17 @@ for (const mode of MODES) {
         { name: 'onCaughtError', args: ['Error: flaky render failed', true, event.event_id] },
         { name: 'onError', args: ['Error: flaky render failed', true, event.event_id] },
       ]);
+    });
+
+    test('root handler and boundary together report one event with dedupe: false too', rootHandlers, async (t) => {
+      const ctx = await openApp(t, mode, 'fallback-function', 'handlers-with-callback', { dedupe: false });
+
+      await ctx.page.waitForSelector('#fallback');
+      const events = await ctx.settle();
+
+      assert.equal(events.length, 1);
+      assert.equal(primaryException(events[0]).mechanism.type, ROOT_HANDLER);
+      assert.equal(await ctx.page.textContent('#fallback-event-id'), events[0].event_id);
     });
   });
 }

@@ -216,6 +216,48 @@ test('many events captured in one tick all arrive, also when they exceed the kee
   assert.deepEqual(ctx.pageErrors, []);
 });
 
+test('a delivery is a keepalive POST without credentials until 60 KB are in flight', async (t) => {
+  const ctx = await suite.open(t);
+  // The SDK keeps the fetch it finds at init(), so a recorder put there first sees its requests.
+  await ctx.page.evaluate(() => {
+    const nativeFetch = window.fetch;
+    window.sdkRequests = [];
+    window.fetch = function (input, init = {}) {
+      window.sdkRequests.push({
+        method: init.method,
+        mode: init.mode,
+        credentials: init.credentials,
+        keepalive: init.keepalive,
+        bytes: new Blob([init.body]).size,
+      });
+      return nativeFetch.call(this, input, init);
+    };
+  });
+  await ctx.init();
+
+  await ctx.page.evaluate(async () => {
+    window.Cronitor.captureMessage('small');
+    await window.Cronitor.flush();
+    const padding = {};
+    for (let i = 0; i < 6; i++) padding[`k${i}`] = String(i).repeat(4000);
+    for (let i = 0; i < 4; i++) window.Cronitor.captureMessage(`large ${i}`, { extra: padding });
+  });
+  const events = await ctx.settle();
+  const [small, ...large] = (await ctx.page.evaluate(() => window.sdkRequests)).slice(0, 5);
+
+  assert.equal(events.length, 5);
+  assert.deepEqual(
+    { ...small, bytes: 0 },
+    { method: 'POST', mode: 'cors', credentials: 'omit', keepalive: true, bytes: 0 },
+  );
+  for (const request of large) {
+    assert.ok(request.bytes > 24_000 && request.bytes < 30_000, `a large envelope has ${request.bytes} bytes`);
+    assert.equal(request.credentials, 'omit');
+  }
+  // Two fit in 60 KB. The next ones go without keepalive, so the browser does not refuse them.
+  assert.deepEqual(large.map((request) => request.keepalive), [true, true, false, false]);
+});
+
 test('at most 30 deliveries are in flight; further events are dropped', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();

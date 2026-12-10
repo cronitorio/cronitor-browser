@@ -307,6 +307,30 @@ test("the SDK's own requests to the ingest host leave no breadcrumb", async (t) 
   assert.deepEqual(three.breadcrumbs.map((b) => b.data.url), ['/api/ok']);
 });
 
+test('a request the page itself makes to the ingest endpoint leaves no breadcrumb', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(async (sinkUrl) => {
+    await fetch(`${sinkUrl}/e/from-fetch`);
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', `${sinkUrl}/e/from-xhr`);
+      xhr.onloadend = resolve;
+      xhr.send();
+    });
+    await fetch('/api/ok');
+    window.Cronitor.captureMessage('after three requests');
+  }, ctx.sink.url);
+  const [event] = await ctx.settle();
+
+  assert.deepEqual(
+    ctx.sink.requests.filter((r) => r.method === 'GET').map((r) => r.path),
+    ['/e/from-fetch', '/e/from-xhr'],
+  );
+  assert.deepEqual(event.breadcrumbs.map((b) => b.data.url), ['/api/ok']);
+});
+
 test('captureConsoleErrors: console.error also sends an event', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init({ captureConsoleErrors: true });

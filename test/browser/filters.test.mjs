@@ -290,6 +290,38 @@ test('dedupe: false sends every repeat', async (t) => {
   assert.equal(events[0].sdk.integrations.includes('Dedupe'), false);
 });
 
+test('dedupe: false still sends one event for one error, however it reaches the SDK', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ dedupe: false });
+
+  await ctx.page.evaluate(() => {
+    const { app, Cronitor } = window;
+    // Seen by the timer wrapper and by window.onerror.
+    app.scheduleTimeout(() => app.throwError('thrown in a timer'));
+    // Captured by the application, then seen by window.onerror.
+    app.scheduleTimeout(() => {
+      const error = app.makeError('captured, then thrown');
+      Cronitor.captureException(error);
+      throw error;
+    });
+    // Captured by the application, then seen as an unhandled rejection.
+    const rejected = app.makeError('captured, then rejected');
+    Cronitor.captureException(rejected);
+    app.rejectWith(rejected);
+  });
+  await ctx.waitForPageErrors(3);
+  const events = await ctx.settle();
+
+  assert.deepEqual(
+    events.map((e) => `${primaryException(e).value}: ${primaryException(e).mechanism.type}`).sort(),
+    [
+      'captured, then rejected: generic',
+      'captured, then thrown: generic',
+      'thrown in a timer: auto.browser.browserapierrors.setTimeout',
+    ],
+  );
+});
+
 test('sampleRate 0 sends nothing; a fraction is compared with Math.random()', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init({ sampleRate: 0 });
