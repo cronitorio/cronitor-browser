@@ -288,6 +288,26 @@ for (const mode of MODES) {
       ]);
     });
 
+    // React calls onCaughtError before the boundary's componentDidCatch, so the root handler
+    // sends the event. The boundary that caught the error still says whether it was handled.
+    for (const [scenario, handlers, expected, why] of [
+      ['fallback-element', 'handlers', true, 'the boundary shows a fallback'],
+      ['no-fallback', 'handlers', false, 'the boundary renders nothing'],
+      ['no-fallback', 'handlers-with-callback', true, 'the root handler has a callback'],
+      ['handled-false', 'handlers-with-callback', false, 'the handled prop of the boundary says so'],
+      ['handled-true', 'handlers', true, 'the handled prop of the boundary says so'],
+    ]) {
+      test(`root handler and boundary together: ${scenario} with ${handlers} is handled: ${expected}`, rootHandlers, async (t) => {
+        const ctx = await openApp(t, mode, scenario, handlers);
+
+        await ctx.sink.waitForEvents(1);
+        const events = await ctx.settle();
+
+        assert.equal(events.length, 1);
+        assert.deepEqual(primaryException(events[0]).mechanism, { type: ROOT_HANDLER, handled: expected, exception_id: 0 }, why);
+      });
+    }
+
     test('root handler and boundary together report one event with dedupe: false too', rootHandlers, async (t) => {
       const ctx = await openApp(t, mode, 'fallback-function', 'handlers-with-callback', { dedupe: false });
 

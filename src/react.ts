@@ -154,7 +154,11 @@ export function reactErrorHandler(
     const previousEventId = _getCapturedEventId(error);
     let eventId: string | null = previousEventId;
     if (!_wasCaptured(error)) {
-      const handled = Boolean(callback);
+      // React calls this handler before `componentDidCatch` of the boundary that caught the
+      // error. The boundary then finds the event sent, so what it would say is said here.
+      const boundary = errorInfo?.errorBoundary;
+      const boundaryProps = boundary instanceof ErrorBoundary ? boundary.props : undefined;
+      const handled = boundaryProps?.handled ?? (Boolean(callback) || Boolean(boundaryProps?.fallback));
       const capturedId = withScope((scope) => {
         if (React.version) {
           scope.setContext('react', { version: React.version });

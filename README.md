@@ -70,7 +70,7 @@ createRoot(document.getElementById('root'), {
 
 `handled` parity with `@sentry/react`:
 - `ErrorBoundary` reports `handled = props.handled ?? Boolean(props.fallback)`. When an error was already captured by `reactErrorHandler`, the boundary skips re-capturing and still passes the captured `eventId` to `onError` and `fallback`.
-- `reactErrorHandler(callback?)` reports `handled = Boolean(callback)`.
+- `reactErrorHandler(callback?)` reports `handled = Boolean(callback)`. For an error that an `ErrorBoundary` of this package caught, the boundary decides as well: the event is handled when the boundary has a `fallback`, and its `handled` prop wins over both.
 
 ### Next.js (App Router)
 
