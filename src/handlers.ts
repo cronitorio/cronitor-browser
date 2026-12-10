@@ -137,15 +137,8 @@ export function installHandlers(hooks: HandlerHooks): {
         const rawErr = errEv.error;
         if (rawErr && hooks.wasCaptured(rawErr)) return;
 
-        if (rawErr !== undefined && rawErr !== null) {
-          hooks.markCaptured(rawErr);
-          hooks.captureException(rawErr, {
-            mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false },
-          });
-          return;
-        }
-
-        // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
+        // The place the browser names, as an Error. A thrown value without a stack of its
+        // own (a string, a number, null) takes its one frame from here.
         const synthetic = new Error(errEv.message || 'Unknown error');
         // The stack of an Error created here describes this handler, not the failure.
         synthetic.stack = '';
@@ -154,6 +147,17 @@ export function installHandlers(hooks: HandlerHooks): {
           const col = errEv.colno || 0;
           synthetic.stack = `${synthetic.name}: ${synthetic.message}\n    at ${errEv.filename}:${line}:${col}`;
         }
+
+        if (rawErr !== undefined && rawErr !== null) {
+          hooks.markCaptured(rawErr);
+          hooks.captureException(rawErr, {
+            mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false },
+            syntheticException: synthetic,
+          });
+          return;
+        }
+
+        // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
         hooks.captureException(synthetic, {
           mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false, synthetic: true },
         });

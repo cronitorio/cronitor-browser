@@ -454,9 +454,15 @@ export class CronitorClient {
         hint?.level || hint?.captureContext?.level || 'error',
         hint,
       );
-      event.exception = {
-        values: buildExceptionValues(error, mechanism, hint?.componentStack),
-      };
+      const values = buildExceptionValues(error, mechanism, hint?.componentStack);
+      // A thrown value without a stack of its own takes the frames of the synthetic exception.
+      const primary = values[values.length - 1];
+      const synthetic = hint?.syntheticException;
+      if (!primary.stacktrace && synthetic && typeof synthetic.stack === 'string') {
+        const frames = parseStack(synthetic.stack, { name: synthetic.name, message: synthetic.message });
+        if (frames.length > 0) primary.stacktrace = { frames };
+      }
+      event.exception = { values };
       // If httpClientErrors attaches a message, mirror it on event.message.
       if (mechanism.type.startsWith('auto.http.client.') && isErrorLike(error) && error.message) {
         event.message = error.message;

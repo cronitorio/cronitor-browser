@@ -172,6 +172,30 @@ test('uncaught throw of null from a script file points at the file, line and col
   assert.ok(frame.colno > 0);
 });
 
+test('uncaught throw of a string from a script file keeps the place the browser names', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(() => {
+    const script = document.createElement('script');
+    script.src = '/throw-string.js';
+    document.head.appendChild(script);
+  });
+  await ctx.sink.waitForEvents(1);
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 1);
+  const exception = primaryException(events[0]);
+  assert.equal(exception.type, 'Error');
+  assert.equal(exception.value, 'a string thrown by a script');
+  assert.deepEqual(exception.mechanism, { type: ONERROR, handled: false, synthetic: true });
+  assert.equal(exception.stacktrace.frames.length, 1);
+  const [frame] = exception.stacktrace.frames;
+  assert.equal(frame.filename, `${ctx.site.url}/throw-string.js`);
+  assert.equal(frame.lineno, 3);
+  assert.ok(frame.colno > 0);
+});
+
 test('uncaught throw of null with no file name has no stack, not the stack of the SDK', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();
