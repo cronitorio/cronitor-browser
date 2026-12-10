@@ -20,7 +20,7 @@
 //   --next <major>       Next.js major to test (see test/nextjs/matrix.mjs). Required.
 //   --work-dir <dir>     Scratch directory (default: a new one under the OS temp dir).
 //   --keep               Keep the scratch directory when done (default: remove it).
-//   --reuse              Keep node_modules and the build cache of an earlier run in --work-dir.
+//   --reuse              Keep the node_modules of an earlier run in --work-dir (saves the install).
 //   --only <regexp>      Run only the scenarios whose id matches.
 //   --save-envelopes <dir>  Write every envelope the sink received (.envelope + .meta.json).
 //   --report <file>      Write the results as JSON.
@@ -111,9 +111,11 @@ async function prepareApp({ row, workDir, appDir, npmEnv, reuse }) {
     return path.join(packDir, tarballs[0]);
   });
 
-  // A fresh copy of the fixture. With --reuse the installed packages and the
-  // Next.js build cache stay; the SDK itself is always installed again.
-  const keep = reuse ? ['node_modules', '.next'] : [];
+  // A fresh copy of the fixture. With --reuse the installed packages stay; the
+  // SDK itself is always installed again. The Next.js build cache (.next) goes
+  // in every case: webpack trusts the version number of a package in
+  // node_modules, so it would serve the previous build of the SDK.
+  const keep = reuse ? ['node_modules'] : [];
   fs.mkdirSync(appDir, { recursive: true });
   for (const entry of fs.readdirSync(appDir)) {
     if (!keep.includes(entry)) fs.rmSync(path.join(appDir, entry), { recursive: true, force: true });
