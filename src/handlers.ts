@@ -6,6 +6,7 @@ export interface HandlerHooks {
   wasCaptured: (err: unknown) => boolean;
   markCaptured: (err: unknown) => void;
   onPageHide: () => void;
+  onPageShow: () => void;
 }
 
 const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
@@ -205,15 +206,20 @@ export function installHandlers(hooks: HandlerHooks): {
     nativeAddEventListener.call(window, 'unhandledrejection', onRejection);
     cleanups.push(() => nativeRemoveEventListener.call(window, 'unhandledrejection', onRejection));
 
-    const onPageHide = () => {
-      try {
-        hooks.onPageHide();
-      } catch {
-        // ignore
-      }
-    };
-    nativeAddEventListener.call(window, 'pagehide', onPageHide);
-    cleanups.push(() => nativeRemoveEventListener.call(window, 'pagehide', onPageHide));
+    for (const [type, hook] of [
+      ['pagehide', hooks.onPageHide],
+      ['pageshow', hooks.onPageShow],
+    ] as const) {
+      const listener = () => {
+        try {
+          hook();
+        } catch {
+          // ignore
+        }
+      };
+      nativeAddEventListener.call(window, type, listener);
+      cleanups.push(() => nativeRemoveEventListener.call(window, type, listener));
+    }
   }
 
   if (typeof globalThis.setTimeout === 'function') {

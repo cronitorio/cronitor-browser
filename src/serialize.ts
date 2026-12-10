@@ -221,8 +221,9 @@ function cutKey(cuts: Cut[], record: Json, key: string, replacement?: string): v
  * context. The stack traces are cut only when that is not enough: the frames before the
  * newest 20, the source lines of frames, the debug IDs. `extra._trimmed` says that something
  * was cut. The result can still be over the limit: the transport drops it then.
+ * `maxBytes` is lower for an event that has to fit a keepalive request.
  */
-export function serializeEvent(event: CronitorEvent): { json: string; bytes: number } {
+export function serializeEvent(event: CronitorEvent, maxBytes = MAX_EVENT_BYTES): { json: string; bytes: number } {
   const copy = jsonSafe(event, 8, 200) as Json;
   if (copy.tags) copy.tags = capRecord(copy.tags, MAX_TAGS, MAX_TAG_VALUE_LENGTH);
   if (copy.user) copy.user = capRecord(copy.user, MAX_USER_FIELDS, MAX_VALUE_LENGTH);
@@ -232,7 +233,7 @@ export function serializeEvent(event: CronitorEvent): { json: string; bytes: num
 
   let json = JSON.stringify(copy);
   let bytes = utf8ByteLength(json);
-  if (bytes <= MAX_EVENT_BYTES) return { json, bytes };
+  if (bytes <= maxBytes) return { json, bytes };
 
   // Applies the cuts, the largest first, until the event fits. The size is estimated after
   // each cut, and the event is serialized again only when the estimate fits.
@@ -240,9 +241,9 @@ export function serializeEvent(event: CronitorEvent): { json: string; bytes: num
     cuts.sort((a, b) => b[0] - a[0]);
     let estimate = bytes;
     cuts.forEach((cut, index) => {
-      if (bytes <= MAX_EVENT_BYTES) return;
+      if (bytes <= maxBytes) return;
       estimate -= cut[1]();
-      if (estimate <= MAX_EVENT_BYTES || index === cuts.length - 1) {
+      if (estimate <= maxBytes || index === cuts.length - 1) {
         copy.extra = { ...(isRecord(copy.extra) ? copy.extra : {}), _trimmed: true };
         json = JSON.stringify(copy);
         estimate = bytes = utf8ByteLength(json);
@@ -319,7 +320,7 @@ export function serializeEvent(event: CronitorEvent): { json: string; bytes: num
 
   // When all of the data is not enough, the stack traces are what is large: they go first,
   // and the data is cut only as far as is still needed.
-  const dataIsEnough = bytes - data.reduce((sum, cut) => sum + cut[0], 0) <= MAX_EVENT_BYTES;
+  const dataIsEnough = bytes - data.reduce((sum, cut) => sum + cut[0], 0) <= maxBytes;
   trim(dataIsEnough ? data : stack);
   trim(dataIsEnough ? stack : data);
 

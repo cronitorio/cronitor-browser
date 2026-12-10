@@ -324,7 +324,8 @@ export class CronitorClient {
         captureException: (err, hint) => this.captureException(err, hint),
         wasCaptured,
         markCaptured,
-        onPageHide: () => this.transport?.flushBeacon(),
+        onPageHide: () => this.transport?.pageHide(),
+        onPageShow: () => this.transport?.pageShow(),
       });
       this.teardowns.push(handlerHandle.teardown);
       this.integrations.push('GlobalHandlers', 'BrowserApiErrors');

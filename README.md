@@ -157,6 +157,24 @@ An event is at most 200,000 bytes of JSON. The SDK keeps it under that limit in 
 - When the event is still too large, the largest part is cut first, until the event fits: the breadcrumbs before the newest 20, the newest 20 breadcrumbs, each `extra` value (replaced by `"[Trimmed]"`), each context. Stack traces are cut only when that is not enough: the frames before the newest 20 of each exception, and the debug IDs. The event then carries `extra._trimmed: true`.
 - An event that is still over the limit is not sent, because the server would discard it. With `debug: true` the SDK logs `Event dropped: <n> bytes after trimming, the limit is 200000.`
 
+### When the page goes away
+
+Events are sent with `fetch` and `keepalive: true`, because the browser cancels any other request when the page unloads. A browser allows a page about 64 KiB of keepalive request bodies in flight at a time (`navigator.sendBeacon` counts against the same budget in Chromium). The SDK uses up to 60 KB of it. An event that does not fit goes in a normal request.
+
+From `pagehide` on:
+
+- an event that does not fit what is left of the 60 KB is cut to fit, in the order described under "Size limits";
+- an event that is still in flight in a normal request is sent again, cut in the same way. The server counts an event ID once.
+
+What is not delivered:
+
+- an event that still does not fit after it was cut, for example when many events are captured while the page unloads: they share the 60 KB. With `debug: true` the SDK logs `Event dropped: <n> bytes cannot be sent while the page unloads.`
+- an event that waits for an async `beforeSend` when the page goes away;
+- an event whose request fails or is answered with an error. There is no retry and no offline queue;
+- anything, when the browser ends the page without a `pagehide` event (a crash, or a mobile browser that discards a background tab).
+
+This is tested in Chromium only.
+
 ## Debug IDs
 
 `cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is inserted before the file's code (after any hashbang, preserving `"use strict"` directive prologues), with `//# debugId=` appended at the end and source map line numbers (including sectioned/index maps) shifted by one line at the insertion point.

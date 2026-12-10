@@ -199,6 +199,88 @@ test('an error thrown while the page unloads is delivered', async (t) => {
   assert.equal(primaryException(event).mechanism.handled, false);
 });
 
+// Chromium cancels a request without keepalive when the page goes away, and allows about
+// 64 KB of keepalive request bodies in flight. A large event has to be cut to get out.
+const KEEPALIVE_BYTES = 60 * 1024;
+
+/** The first envelope that matches, now or later. Fails when the sink stays without one. */
+async function waitForEnvelope(sink, matches) {
+  for (let count = 1; ; count++) {
+    const hit = (await sink.waitForEnvelopes(count)).find(matches);
+    if (hit) return hit;
+  }
+}
+
+function makeLargeEvent() {
+  for (let i = 1; i <= 30; i++) window.Cronitor.addBreadcrumb({ category: 'app', message: `step ${i}` });
+  for (let i = 0; i < 25; i++) window.Cronitor.setExtra(`k${i}`, String(i % 10).repeat(4000));
+}
+
+for (const [label, listenFirst] of [
+  ['added before init()', true],
+  ['added after init()', false],
+]) {
+  test(`a large event captured in a pagehide listener ${label} is cut to fit and delivered`, async (t) => {
+    const ctx = await suite.open(t);
+    const listen = () =>
+      ctx.page.evaluate(() => {
+        window.addEventListener('pagehide', () => window.Cronitor.captureMessage('large, captured in pagehide'));
+      });
+
+    if (listenFirst) await listen();
+    await ctx.init();
+    if (!listenFirst) await listen();
+    await ctx.page.evaluate(makeLargeEvent);
+    await ctx.page.goto(`${ctx.site.url}/?next=4`);
+
+    const envelope = await waitForEnvelope(ctx.sink, (e) => e.raw.length <= KEEPALIVE_BYTES);
+    assert.equal(envelope.event.message, 'large, captured in pagehide');
+    assert.equal(envelope.event.extra._trimmed, true);
+    assert.ok(envelope.event.breadcrumbs.length > 0, 'the small parts stay');
+    // The listener that ran before the one of the SDK sent the whole event first. Chromium
+    // cancels that request most of the time. When it arrives, it is the same event.
+    assert.deepEqual([...new Set(ctx.sink.envelopes.map((e) => e.event.event_id))], [envelope.event.event_id]);
+  });
+}
+
+test('a large event that is in flight when the page goes away is sent again in a request that survives', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+  const release = ctx.sink.hold();
+  t.after(release);
+
+  await ctx.page.evaluate(makeLargeEvent);
+  await ctx.page.evaluate(() => window.Cronitor.captureMessage('large, in flight'));
+  const [first] = await ctx.sink.waitForEnvelopes(1);
+  assert.ok(first.raw.length > 100_000, 'too large for a keepalive request');
+  await ctx.page.goto(`${ctx.site.url}/?next=5`);
+
+  const second = await waitForEnvelope(ctx.sink, (e) => e.raw.length <= KEEPALIVE_BYTES);
+  assert.equal(second.event.message, 'large, in flight');
+  assert.equal(second.event.event_id, first.event.event_id, 'the server counts an event id once');
+  assert.equal(second.event.extra._trimmed, true);
+});
+
+test('large events sent one after the other all arrive', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ debug: true });
+
+  // The browser keeps the bytes of a keepalive request reserved until the answer was read.
+  await ctx.page.evaluate(async () => {
+    const padding = {};
+    for (let i = 0; i < 12; i++) padding[`k${i}`] = String(i % 10).repeat(4000);
+    for (let i = 0; i < 4; i++) {
+      window.Cronitor.captureMessage(`in a row ${i}`, { extra: padding });
+      await window.Cronitor.flush(5000);
+    }
+  });
+  const events = await ctx.settle();
+
+  assert.deepEqual(events.map(textOf), ['in a row 0', 'in a row 1', 'in a row 2', 'in a row 3']);
+  assert.ok(ctx.sink.envelopes[0].raw.length > 48_000 && ctx.sink.envelopes[0].raw.length < KEEPALIVE_BYTES);
+  assert.deepEqual(ctx.consoleMessages.filter((m) => /cronitor-browser/.test(m.text)), []);
+});
+
 test('many events captured in one tick all arrive, also when they exceed the keepalive quota', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();
