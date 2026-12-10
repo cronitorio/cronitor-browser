@@ -7,6 +7,8 @@
 // told from all others. `t` collects failures (lib/checks.mjs). `requires`
 // lists the features of matrix.mjs a scenario needs.
 
+import { FEATURES } from './matrix.mjs';
+
 export const INGEST_KEY = '0'.repeat(32); // fake key: nothing leaves 127.0.0.1
 export const RELEASE = 'fixture@1.2.3';
 
@@ -643,7 +645,11 @@ const wrongEntryScenarios = [
       // The client entry reports from the browser only. Used in server code
       // it returns null; it must not do that silently.
       t.expectedEvents = 0;
-      for (const runtime of ['node', 'edge']) {
+      // The Edge route exists only where the build accepts it (matrix.mjs,
+      // `clientEntryOnEdge`): the webpack build of Next.js 14 and 15 fails on it.
+      const runtimes = ctx.features.clientEntryOnEdge ? ['node', 'edge'] : ['node'];
+      if (runtimes.length === 1) t.note('Edge runtime not checked: ' + FEATURES.clientEntryOnEdge);
+      for (const runtime of runtimes) {
         for (let i = 0; i < 2; i++) {
           const res = await ctx.httpRequest(`${ctx.baseUrl}/api/${runtime}/client-entry?case=${ctx.sid}`);
           t.equal(res.status, 200, `response status (${runtime})`);
@@ -655,7 +661,7 @@ const wrongEntryScenarios = [
         .split('\n')
         .filter((line) => line.includes('[cronitor-browser/nextjs] captureMessage() was called on the server'));
       // One per runtime: the Node.js server and the Edge sandbox each load their own copy.
-      t.equal(warnings.length, 2, 'warnings in the server log');
+      t.equal(warnings.length, runtimes.length, 'warnings in the server log');
       for (const line of warnings) {
         t.includes(line, "'cronitor-browser/nextjs/server'", 'the warning names the server entry');
       }

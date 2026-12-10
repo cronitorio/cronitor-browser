@@ -23,6 +23,11 @@ export const FEATURES = {
     'the Edge sandbox of Next.js 14 does not publish the context of the current request ' +
     '(`@next/request-context`, Next.js 15.0 and later), so on the Edge runtime the SDK cannot tell requests ' +
     'apart on its own there',
+  clientEntryOnEdge:
+    'the webpack build of Next.js 14 and 15 refuses an Edge route handler that imports the client entry ' +
+    "(`cronitor-browser/nextjs`): \"'Component' is not exported from 'react'\", because the entry includes " +
+    'the React error boundary and server code gets the React build without `Component`. The mistake cannot ' +
+    'reach a running server there',
 };
 
 export const MATRIX = {
@@ -41,6 +46,7 @@ export const MATRIX = {
       onRequestError: false,
       instrumentationClient: false,
       edgeRequestContext: false,
+      clientEntryOnEdge: false,
     },
   },
   15: {
@@ -48,13 +54,25 @@ export const MATRIX = {
     react: '19',
     typesReact: '19',
     overlays: ['instrumentation-client'],
-    features: { onRequestError: true, instrumentationClient: true, edgeRequestContext: true },
+    features: {
+      onRequestError: true,
+      instrumentationClient: true,
+      edgeRequestContext: true,
+      clientEntryOnEdge: false,
+    },
   },
   16: {
     next: '16',
     react: '19',
     typesReact: '19',
-    overlays: ['instrumentation-client'],
-    features: { onRequestError: true, instrumentationClient: true, edgeRequestContext: true },
+    // overlays/client-entry-on-edge: an Edge route handler that imports the
+    // client entry. Turbopack builds it; the webpack build of 14 and 15 fails.
+    overlays: ['instrumentation-client', 'client-entry-on-edge'],
+    features: {
+      onRequestError: true,
+      instrumentationClient: true,
+      edgeRequestContext: true,
+      clientEntryOnEdge: true,
+    },
   },
 };

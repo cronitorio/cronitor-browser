@@ -167,7 +167,7 @@ Tested with real applications (`next build` and `next start`) on Next.js 14.2, 1
 - `cronitor-browser/nextjs` reports from the browser: client components, `app/error.js`, `instrumentation-client.js`.
 - `cronitor-browser/nextjs/server` reports from the server: route handlers, Server Components, Server Actions, middleware, `instrumentation.js`.
 
-In server code, `captureException` and `captureMessage` from `cronitor-browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
+In server code, `captureException` and `captureMessage` from `cronitor-browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. With the webpack build of Next.js 14 and 15, an Edge route handler that imports `cronitor-browser/nextjs` does not build at all (`'Component' is not exported from 'react'`). `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
 
 #### User, tags and breadcrumbs on the server
 
