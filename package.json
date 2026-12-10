@@ -58,7 +58,8 @@
         "types": "./dist/debug-ids.d.cts",
         "default": "./dist/debug-ids.cjs"
       }
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",

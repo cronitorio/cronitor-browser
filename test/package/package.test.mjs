@@ -135,8 +135,11 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
 test('every path that package.json points to is in the tarball', () => {
   const files = new Set(packed.files.map((file) => `./${file.path}`));
   const targets = [PKG.main, PKG.module, PKG.types];
-  assert.deepEqual(Object.keys(PKG.exports), ['.', './react', './nextjs', './nextjs/server', './debug-ids']);
+  assert.deepEqual(Object.keys(PKG.exports), ['.', './react', './nextjs', './nextjs/server', './debug-ids', './package.json']);
+  // Tools read the manifest of a package: a bundler for `sideEffects`, a script for the version.
+  assert.equal(PKG.exports['./package.json'], './package.json');
   for (const [subpath, conditions] of Object.entries(PKG.exports)) {
+    if (subpath === './package.json') continue;
     assert.deepEqual(Object.keys(conditions), ['import', 'require'], subpath);
     for (const [condition, entry] of Object.entries(conditions)) {
       // TypeScript takes the first condition that matches, so `types` must come first.
@@ -147,6 +150,15 @@ test('every path that package.json points to is in the tarball', () => {
     }
   }
   for (const target of targets) assert.ok(files.has(target), `${target} is packed`);
+});
+
+test('cronitor-browser/package.json can be loaded by a consumer', () => {
+  const script = "process.stdout.write(require('cronitor-browser/package.json').version)";
+  assert.equal(run(process.execPath, ['-e', script], bare), PKG.version);
+  const viaImport =
+    "import { createRequire } from 'node:module';" +
+    "process.stdout.write(createRequire(import.meta.url).resolve('cronitor-browser/package.json'))";
+  assert.match(run(process.execPath, ['--input-type=module', '-e', viaImport], bare), /cronitor-browser[/\\]package\.json$/);
 });
 
 test('installing the tarball brings in no other package', () => {
