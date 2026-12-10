@@ -485,14 +485,16 @@ export function lastEventId(): string | null {
 /**
  * Next.js instrumentation.js onRequestError hook for both Node.js and Edge runtimes.
  * Awaits envelope delivery so the edge runtime does not drop the request.
+ * Resolves with nothing, like Next.js's `Instrumentation.onRequestError` type
+ * requires: a hook that resolves with a value is not assignable to it.
  */
 export async function onRequestError(
   error: unknown,
   request: NextRequestInfo,
   context: NextRequestErrorContext,
-): Promise<boolean> {
+): Promise<void> {
   const client = getServerState().client;
-  if (!client || !client.enabled) return true;
+  if (!client || !client.enabled) return;
 
   const method = (request?.method || 'GET').toUpperCase();
   const rawPath = request?.path || '/';
@@ -525,7 +527,7 @@ export async function onRequestError(
     });
   });
 
-  return client.flush(2000);
+  await client.flush(2000);
 }
 
 export type {

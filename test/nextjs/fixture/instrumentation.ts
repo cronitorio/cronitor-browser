@@ -1,5 +1,7 @@
-// Server and Edge init, as the README describes it. The only addition is
-// `ingestUrl`, which points the SDK at the local sink of the test runner.
+// Server and Edge init, as the README describes it, in TypeScript. The only
+// addition is `ingestUrl`, which points the SDK at the local sink of the test
+// runner.
+import type { Instrumentation } from 'next';
 import * as Cronitor from 'cronitor-browser/nextjs/server';
 
 export function register() {
@@ -11,4 +13,6 @@ export function register() {
   });
 }
 
-export const onRequestError = Cronitor.onRequestError;
+// Typed the way the Next.js documentation types this hook. `next build` type
+// checks it, so the SDK's hook has to be assignable to the Next.js type.
+export const onRequestError: Instrumentation.onRequestError = Cronitor.onRequestError;
