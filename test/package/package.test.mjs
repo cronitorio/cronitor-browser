@@ -152,6 +152,12 @@ test('every path that package.json points to is in the tarball', () => {
   for (const target of targets) assert.ok(files.has(target), `${target} is packed`);
 });
 
+test('package.json names the source repository, so that the npm page links to it', () => {
+  assert.deepEqual(PKG.repository, { type: 'git', url: 'git+https://github.com/cronitorio/cronitor-browser.git' });
+  assert.equal(PKG.bugs?.url, 'https://github.com/cronitorio/cronitor-browser/issues');
+  assert.equal(PKG.homepage, 'https://github.com/cronitorio/cronitor-browser#readme');
+});
+
 test('cronitor-browser/package.json can be loaded by a consumer', () => {
   const script = "process.stdout.write(require('cronitor-browser/package.json').version)";
   assert.equal(run(process.execPath, ['-e', script], bare), PKG.version);

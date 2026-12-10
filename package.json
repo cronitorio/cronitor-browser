@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Cronitor browser error-tracking SDK with React, Next.js, and debug ID support",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cronitorio/cronitor-browser.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cronitorio/cronitor-browser/issues"
+  },
+  "homepage": "https://github.com/cronitorio/cronitor-browser#readme",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.cjs",
