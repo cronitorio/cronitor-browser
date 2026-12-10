@@ -135,6 +135,33 @@ test('sends the referrer of the page as a Referer header', async (t) => {
   assert.equal(event.request.headers.Referer, referrer);
 });
 
+test('the Referer header is sent without the values of sensitive query parameters', async (t) => {
+  const { page, sink, site, init, flush } = await suite.open(t, {
+    path: '/?reset_token=RESETSECRET&plan=pro&api%5Fkey=KEYSECRET&sid',
+  });
+  await page.evaluate(() => {
+    const link = document.createElement('a');
+    link.href = '/?from=reset';
+    link.id = 'next-page';
+    link.textContent = 'next';
+    document.body.appendChild(link);
+  });
+  await Promise.all([page.waitForURL(`${site.url}/?from=reset`), page.click('#next-page')]);
+  await page.waitForFunction(() => Boolean(window.Cronitor));
+  assert.match(await page.evaluate(() => document.referrer), /reset_token=RESETSECRET/);
+  await init();
+
+  await page.evaluate(() => window.Cronitor.captureMessage('after the reset page'));
+  await flush();
+
+  const [envelope] = sink.envelopes;
+  assert.equal(
+    envelope.event.request.headers.Referer,
+    `${site.url}/?reset_token=[Filtered]&plan=pro&api%5Fkey=[Filtered]&sid`,
+  );
+  assert.doesNotMatch(envelope.raw.toString('utf8'), /RESETSECRET|KEYSECRET/);
+});
+
 test('default PII: no user, no IP address, no cookies and no storage leave the page', async (t) => {
   const { page, sink, init, flush } = await suite.open(t);
   await page.evaluate(() => {

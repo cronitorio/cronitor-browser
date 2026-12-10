@@ -6,6 +6,35 @@ interface NavigatorUAData {
   platform?: string;
 }
 
+// The names the Next.js server entry filters in the query string of a request.
+const SENSITIVE_NAME_RE =
+  /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key|jwt|bearer|sso|saml|credentials|sid|identity)/i;
+
+/** Replaces the value of each sensitive query parameter of a URL by `[Filtered]`. */
+export function filterUrlQuery(rawUrl: string): string {
+  const start = rawUrl.indexOf('?') + 1;
+  if (!start) return rawUrl;
+  const hash = rawUrl.indexOf('#', start);
+  const end = hash < 0 ? rawUrl.length : hash;
+  const query = rawUrl
+    .slice(start, end)
+    .split('&')
+    .map((pair) => {
+      const eq = pair.indexOf('=');
+      if (eq < 0) return pair;
+      const name = pair.slice(0, eq);
+      let decoded = name;
+      try {
+        decoded = decodeURIComponent(name.replace(/\+/g, ' '));
+      } catch {
+        // keep the name as written
+      }
+      return SENSITIVE_NAME_RE.test(name) || SENSITIVE_NAME_RE.test(decoded) ? `${name}=[Filtered]` : pair;
+    })
+    .join('&');
+  return rawUrl.slice(0, start) + query + rawUrl.slice(end);
+}
+
 export function collectRequestInfo(): RequestInfo | undefined {
   const req: RequestInfo = {};
   if (typeof location !== 'undefined' && typeof location.href === 'string') {
@@ -16,7 +45,8 @@ export function collectRequestInfo(): RequestInfo | undefined {
     headers['User-Agent'] = navigator.userAgent;
   }
   if (typeof document !== 'undefined' && typeof document.referrer === 'string' && document.referrer) {
-    headers['Referer'] = document.referrer;
+    // The page before this one can carry a reset token or a session in its query string.
+    headers['Referer'] = filterUrlQuery(document.referrer);
   }
   if (Object.keys(headers).length > 0) {
     req.headers = headers;
