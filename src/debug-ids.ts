@@ -17,7 +17,8 @@ export interface InjectResult {
 }
 
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
-const EXISTING_DEBUG_ID_RE = /\/\/#\s*debugId=([0-9a-fA-F-]{36})/;
+// On a line of its own, as the injection writes it. The same text inside a string does not count.
+const EXISTING_DEBUG_ID_RE = /(?:^|\n)\/\/#[ \t]*debugId=([0-9a-fA-F-]{36})[ \t]*(?:\r?\n|$)/;
 const SOURCE_MAP_URL_RE = /\/\/#\s*sourceMappingURL=([^\r\n]+)/;
 const NON_ASI_CONTINUATION_RE = /^[.+\-*/%=!&|^?:,(\[`<>]/;
 
@@ -223,15 +224,16 @@ function resolveMapPath(filePath: string, jsContent: string): string | null {
   return fs.existsSync(sibling) ? sibling : null;
 }
 
-function injectOneFile(filePath: string): InjectResult | null {
+/** Injects one file. `skip` is told why when the file gets no debug ID. */
+function injectOneFile(filePath: string, skip: (reason: string) => null): InjectResult | null {
   if (!fs.existsSync(filePath)) {
-    return null;
+    return skip('the file does not exist');
   }
 
   const jsContent = fs.readFileSync(filePath, 'utf8');
   const mapPath = resolveMapPath(filePath, jsContent);
   if (!mapPath) {
-    return null;
+    return skip('no source map file next to it');
   }
 
   const mapRaw = fs.readFileSync(mapPath, 'utf8');
@@ -239,7 +241,7 @@ function injectOneFile(filePath: string): InjectResult | null {
   try {
     mapObj = JSON.parse(mapRaw) as Record<string, unknown>;
   } catch {
-    return null;
+    return skip('its source map is not valid JSON');
   }
 
   // Idempotence: check the TC39 debugId comment (not bare _cronitorDebugIds, which appears inside the SDK runtime itself).
@@ -305,8 +307,11 @@ function injectOneFile(filePath: string): InjectResult | null {
  */
 export function injectDebugIds(options: InjectDebugIdsOptions): InjectResult[] {
   const candidates: string[] = [];
+  const warn = (text: string) => console.warn(`[cronitor-browser] injectDebugIds: ${text}`);
   if (options.dir) {
-    walkJsFiles(path.resolve(options.dir), candidates);
+    const dir = path.resolve(options.dir);
+    if (!fs.existsSync(dir)) warn(`the directory ${dir} does not exist.`);
+    walkJsFiles(dir, candidates);
   }
   if (options.files) {
     for (const f of options.files) {
@@ -316,11 +321,21 @@ export function injectDebugIds(options: InjectDebugIdsOptions): InjectResult[] {
 
   const seen = new Set<string>();
   const results: InjectResult[] = [];
+  // A file without a debug ID gives frames that cannot be mapped to the source. That is
+  // worth one line for each reason, with the first file and the number of the others.
+  const skipped = new Map<string, string[]>();
   for (const file of candidates) {
     if (seen.has(file)) continue;
     seen.add(file);
-    const res = injectOneFile(file);
+    const res = injectOneFile(file, (reason) => {
+      skipped.set(reason, [...(skipped.get(reason) || []), file]);
+      return null;
+    });
     if (res) results.push(res);
+  }
+  for (const [reason, files] of skipped) {
+    const more = files.length > 1 ? ` and ${files.length - 1} more` : '';
+    warn(`${files.length} file${files.length > 1 ? 's' : ''} got no debug ID (${reason}): ${files[0]}${more}`);
   }
   return results;
 }

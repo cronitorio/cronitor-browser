@@ -203,6 +203,8 @@ import { injectDebugIds } from 'cronitor-browser/debug-ids';
 injectDebugIds({ dir: 'dist' });
 ```
 
+A file gets a debug ID only when a source map file is next to it. `injectDebugIds` prints a warning for the files it had to leave out (no source map file, an inline source map, a source map that is not JSON, a missing file or directory), with the first file and the number of the others. Frames of such a file cannot be matched to a source map.
+
 At runtime, the SDK reads both `globalThis._cronitorDebugIds` and `globalThis._sentryDebugIds` and attaches `debug_meta.images` for frames appearing in an event.
 
 ## Relationship to `cronitor-rum`

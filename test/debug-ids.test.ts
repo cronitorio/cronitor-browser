@@ -93,6 +93,78 @@ describe('debug IDs', () => {
     }
   });
 
+  it('injects into a file that only names a debugId comment inside a string', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
+    try {
+      const jsFile = path.join(tmp, 'docs.js');
+      const inString = '00000000-0000-4000-8000-000000000000';
+      fs.writeFileSync(
+        jsFile,
+        `var hint = "add //# debugId=${inString} to your file";\nconsole.log(hint);\n//# sourceMappingURL=docs.js.map\n`,
+      );
+      fs.writeFileSync(`${jsFile}.map`, JSON.stringify({ version: 3, sources: ['docs.ts'], names: [], mappings: 'AAAA' }));
+
+      const [first] = injectDebugIds({ dir: tmp });
+      assert.equal(first.injected, true);
+      assert.notEqual(first.debugId, inString);
+      const injected = fs.readFileSync(jsFile, 'utf8');
+      assert.ok(injected.includes('_cronitorDebugIds'));
+      assert.ok(injected.endsWith(`//# debugId=${first.debugId}\n`));
+      assert.equal(JSON.parse(fs.readFileSync(`${jsFile}.map`, 'utf8')).debug_id, first.debugId);
+
+      // The comment on a line of its own is what marks the file: the second run changes nothing.
+      const [second] = injectDebugIds({ dir: tmp });
+      assert.deepEqual({ injected: second.injected, debugId: second.debugId }, { injected: false, debugId: first.debugId });
+      assert.equal(fs.readFileSync(jsFile, 'utf8'), injected);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('warns about what it could not inject, one line for each reason', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
+    const warnings: string[] = [];
+    const realWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const map = JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' });
+      const write = (name: string, content: string) => fs.writeFileSync(path.join(tmp, name), content);
+      write('good.js', 'console.log(1);\n//# sourceMappingURL=good.js.map\n');
+      write('good.js.map', map);
+      write('no-map-1.js', 'console.log(1);\n');
+      write('no-map-2.js', 'console.log(2);\n');
+      write('inline.js', `console.log(3);\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n`);
+      write('bad-map.js', 'console.log(4);\n//# sourceMappingURL=bad-map.js.map\n');
+      write('bad-map.js.map', '{not json');
+
+      const results = injectDebugIds({ dir: tmp, files: [path.join(tmp, 'missing.js')] });
+      assert.deepEqual(results.map((r) => path.basename(r.file)), ['good.js']);
+      warnings.sort();
+      assert.equal(warnings.length, 3);
+      assert.deepEqual(warnings.slice(0, 2), [
+        `[cronitor-browser] injectDebugIds: 1 file got no debug ID (its source map is not valid JSON): ${path.join(tmp, 'bad-map.js')}`,
+        `[cronitor-browser] injectDebugIds: 1 file got no debug ID (the file does not exist): ${path.join(tmp, 'missing.js')}`,
+      ]);
+      // The first of the three files is the one the directory lists first.
+      assert.match(
+        warnings[2],
+        /^\[cronitor-browser\] injectDebugIds: 3 files got no debug ID \(no source map file next to it\): .*[/\\](?:inline|no-map-1|no-map-2)\.js and 2 more$/,
+      );
+
+      warnings.length = 0;
+      assert.deepEqual(injectDebugIds({ dir: path.join(tmp, 'nowhere') }), []);
+      assert.deepEqual(warnings, [`[cronitor-browser] injectDebugIds: the directory ${path.join(tmp, 'nowhere')} does not exist.`]);
+
+      // Nothing to say when everything worked.
+      warnings.length = 0;
+      injectDebugIds({ files: [path.join(tmp, 'good.js')] });
+      assert.deepEqual(warnings, []);
+    } finally {
+      console.warn = realWarn;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('attaches debug_meta from both _cronitorDebugIds and _sentryDebugIds', () => {
     const g = globalThis as Record<string, unknown>;
     const prevCronitor = g._cronitorDebugIds;
