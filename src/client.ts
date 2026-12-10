@@ -651,6 +651,8 @@ export class CronitorClient {
         () => reject(new Error(`beforeSend did not settle within ${this.hookTimeoutMs} ms; event dropped`)),
         this.hookTimeoutMs,
       );
+      // In Node.js a hook that is still pending must not keep the process alive.
+      (timer as { unref?: () => void }).unref?.();
       const done = () => clearTimeout(timer);
       hook.then(resolve, reject).then(done, done);
     });
