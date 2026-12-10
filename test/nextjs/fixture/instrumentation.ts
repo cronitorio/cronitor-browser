@@ -11,6 +11,8 @@ export function register() {
     release: process.env.NEXT_PUBLIC_RELEASE,
     environment: process.env.NODE_ENV,
   });
+  // Process-wide data: set right after init(), it belongs on every event.
+  Cronitor.setTag('deployment', 'fixture');
 }
 
 // Typed the way the Next.js documentation types this hook. `next build` type

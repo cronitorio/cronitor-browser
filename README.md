@@ -119,6 +119,35 @@ export default function Error({ error }) {
 }
 ```
 
+#### User, tags and breadcrumbs on the server
+
+`setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras` and `addBreadcrumb` from `cronitor-browser/nextjs/server` apply to the request that calls them. The data is on the events of that request (your own `captureException` and `captureMessage` calls, and the `onRequestError` event) and on no other request's events:
+
+```js
+import * as Cronitor from 'cronitor-browser/nextjs/server';
+
+export async function GET() {
+  const session = await getSession();
+  Cronitor.setUser({ id: session.userId }); // this request only
+  // ...
+}
+```
+
+- **Process-wide data.** A setter called right after `init()`, in the same synchronous code (for example in `register()`), sets data for every event. The data of a request is layered over it.
+- **`withScope(callback)`** runs the callback with a copy of the current scope. What the callback sets (through its `scope` argument or the setters above) is on the events captured inside it, also after an `await`, and nowhere else. It is not on the `onRequestError` event: Next.js calls that hook outside your callback.
+- **How the SDK tells requests apart.** On the Node.js runtime it gives every incoming HTTP request its own scope (through Node's `http.server.request.start` diagnostics channel and `AsyncLocalStorage`; needs Node.js 20.16+ or 22.3+). On the Edge runtime, and on Vercel, it goes by the request context that Next.js 15+ or the platform publishes.
+- **Where it cannot tell** (the Edge runtime on Next.js 14, an older Node.js, a server that is not built on `node:http`, a timer or other code outside a request), a setter called outside `withScope` is ignored and the SDK logs one warning. It never falls back to process-wide data, so one user's data cannot reach another user's event. There, wrap the handler in `withScope`, or pass the data with the capture call:
+
+  ```js
+  export const GET = (request) => Cronitor.withScope(() => handler(request));
+  // or
+  Cronitor.captureException(error, { captureContext: { user: { id }, tags: { plan } } });
+  ```
+
+  On a runtime that has no `AsyncLocalStorage` at all, `withScope` covers the synchronous part of its callback only; pass the data with the capture call there.
+
+- Under `next start`, an error thrown by an Edge route handler is reported by the Node.js copy of the SDK (see below). That copy does not see what the handler set in the Edge runtime: the event carries the process-wide data only.
+
 ## Options
 
 | Option | Type | Default | Description |

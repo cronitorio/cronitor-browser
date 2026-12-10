@@ -229,6 +229,7 @@ async function main() {
       appDir,
       sink,
       httpRequest,
+      serverLog: () => app.log,
       browser: async () => (browser ??= await chromium.launch()),
     };
 

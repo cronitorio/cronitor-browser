@@ -45,6 +45,27 @@ const SENSITIVE_NAME_RE =
 
 const NEXT_SERVER_PATH_RE = /(?:^|[/\\])\.next[/\\](server[/\\].+)$/;
 
+// Where Next.js (the Edge sandbox of `next start` and `next dev`) and the
+// Vercel launchers publish the context of the request that is being handled:
+// an object whose get() returns one object per request. Next.js itself reads
+// the request's `waitUntil` from it.
+const NEXT_REQUEST_CONTEXT = Symbol.for('@next/request-context');
+
+/** The part of AsyncLocalStorage that the SDK uses. */
+interface AsyncStorage<T> {
+  getStore(): T | undefined;
+  run<R>(store: T, callback: () => R): R;
+  enterWith?(store: T): void;
+}
+
+/**
+ * The scope data of one request, or of one withScope() call. The Scope is
+ * created on the first write: most requests never set anything.
+ */
+interface ScopeStore {
+  scope: Scope | null;
+}
+
 export interface NextRequestInfo {
   path: string;
   method: string;
@@ -75,6 +96,51 @@ function runtimeContext(): Record<string, unknown> {
   }
   const version = typeof process !== 'undefined' && process && process.version ? process.version : undefined;
   return version ? { name: 'node', version } : { name: 'node' };
+}
+
+/**
+ * A Node.js built-in module, or undefined where there is none (Edge runtime,
+ * Node.js before 20.16). Not an import: this file must load in a runtime that
+ * has no Node.js modules, and bundlers must not try to resolve one.
+ */
+function nodeBuiltin(name: string): Record<string, unknown> | undefined {
+  if (isEdgeRuntime()) return undefined;
+  try {
+    const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+    if (!proc || typeof proc.getBuiltinModule !== 'function') return undefined;
+    return (proc.getBuiltinModule(name) as Record<string, unknown> | undefined) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Next.js makes AsyncLocalStorage a global in both of its runtimes; plain Node.js has it in a module. */
+function createAsyncStorage(): AsyncStorage<ScopeStore> | null {
+  try {
+    let Ctor = (globalThis as { AsyncLocalStorage?: unknown }).AsyncLocalStorage;
+    if (typeof Ctor !== 'function') Ctor = nodeBuiltin('node:async_hooks')?.AsyncLocalStorage;
+    if (typeof Ctor !== 'function') return null;
+    return new (Ctor as new () => AsyncStorage<ScopeStore>)();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The object the platform keeps for the current request, if it has one. It
+ * only identifies a request when get() returns the same object each time:
+ * some adapters build a new one on every call.
+ */
+function platformRequestContext(): object | undefined {
+  try {
+    const holder = (globalThis as Record<symbol, { get?: () => unknown } | undefined>)[NEXT_REQUEST_CONTEXT];
+    if (!holder || typeof holder.get !== 'function') return undefined;
+    const value = holder.get();
+    if (!value || typeof value !== 'object') return undefined;
+    return holder.get() === value ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function rewriteNextServerFrameFilename(raw: string): string {
@@ -208,8 +274,8 @@ class NextServerClient {
   public readonly options: CronitorBrowserOptions;
   public readonly enabled: boolean;
   public readonly credentials: ResolvedCredentials | null;
+  /** Process-wide data: it is on every event, under the data of the request. */
   public readonly scope = new Scope();
-  private activeScope: Scope | null = null;
   private transport: BrowserTransport | null = null;
   private lastEvent: CronitorEvent | null = null;
   private _lastEventId: string | null = null;
@@ -239,19 +305,8 @@ class NextServerClient {
     });
   }
 
-  private currentScope(): Scope {
-    return this.activeScope || this.scope;
-  }
-
   public withScope<T>(callback: (scope: Scope) => T): T {
-    const parent = this.currentScope();
-    const forked = parent.clone();
-    this.activeScope = forked;
-    try {
-      return callback(forked);
-    } finally {
-      this.activeScope = parent === this.scope ? null : parent;
-    }
+    return withScope(callback);
   }
 
   public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
@@ -267,7 +322,7 @@ class NextServerClient {
         return;
       }
     }
-    if (finalCrumb) this.currentScope().addBreadcrumb(finalCrumb, max);
+    if (finalCrumb) writableScope('addBreadcrumb')?.addBreadcrumb(finalCrumb, max);
   }
 
   public lastEventId(): string | null {
@@ -316,7 +371,13 @@ class NextServerClient {
   }
 
   private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): CronitorEvent {
-    const scope = hint?.captureContext ? this.currentScope().clone() : this.currentScope();
+    // The process-wide data, then the data of the current request on top.
+    const scope = this.scope.clone();
+    const requestScope = currentStore(getServerState(), false)?.scope;
+    if (requestScope) {
+      const rawMax = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : MAX_BREADCRUMBS;
+      layerScope(scope, requestScope, Math.min(rawMax, MAX_BREADCRUMBS));
+    }
     if (hint?.captureContext) scope.applyContext(hint.captureContext);
 
     const edge = isEdgeRuntime();
@@ -441,17 +502,148 @@ class NextServerClient {
   }
 }
 
-function getServerState(): { client: NextServerClient | null } {
-  const g = globalThis as Record<symbol, { client: NextServerClient | null } | undefined>;
+/**
+ * Shared through globalThis: Next.js can bundle this module more than once
+ * (instrumentation, route handlers, pages), and all copies in one runtime
+ * must see the same client and the same scopes.
+ */
+interface ServerState {
+  client: NextServerClient | null;
+  /** undefined: not looked for yet. null: this runtime has no AsyncLocalStorage. */
+  storage?: AsyncStorage<ScopeStore> | null;
+  /** Scopes of the requests the platform identifies (see platformRequestContext). */
+  byRequestContext?: WeakMap<object, ScopeStore>;
+  /** The withScope() call that is running, where there is no AsyncLocalStorage. */
+  syncStore?: ScopeStore | null;
+  /** True from init() to the end of the synchronous code that called it. */
+  starting?: boolean;
+  /** Removes the listener for incoming HTTP requests (Node.js runtime). */
+  stopRequestHook?: (() => void) | null;
+  warnedNoRequest?: boolean;
+}
+
+function getServerState(): ServerState {
+  const g = globalThis as Record<symbol, ServerState | undefined>;
   if (!g[SERVER_STATE_KEY]) {
     g[SERVER_STATE_KEY] = { client: null };
   }
   return g[SERVER_STATE_KEY]!;
 }
 
+/**
+ * Node.js runtime: gives every incoming HTTP request a scope store of its own
+ * before any application code runs. The store is entered in the async context
+ * of the request, so the route handler, everything it awaits and the
+ * `onRequestError` call that Next.js makes for the request all find it.
+ * Publishing on a diagnostics channel does not change how the server handles
+ * the request.
+ */
+function installRequestHook(state: ServerState): void {
+  const storage = state.storage;
+  if (state.stopRequestHook || !storage || typeof storage.enterWith !== 'function') return;
+  const dc = nodeBuiltin('node:diagnostics_channel') as
+    | { subscribe?: (name: string, fn: () => void) => void; unsubscribe?: (name: string, fn: () => void) => void }
+    | undefined;
+  if (!dc || typeof dc.subscribe !== 'function' || typeof dc.unsubscribe !== 'function') return;
+  const onRequestStart = (): void => {
+    try {
+      storage.enterWith!({ scope: null });
+    } catch {
+      // The request goes on without a scope of its own: writes are ignored.
+    }
+  };
+  try {
+    dc.subscribe('http.server.request.start', onRequestStart);
+    state.stopRequestHook = () => {
+      try {
+        dc.unsubscribe!('http.server.request.start', onRequestStart);
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * The scope store of the code that is running:
+ * 1. the store of the enclosing withScope() call or of the incoming HTTP
+ *    request (AsyncLocalStorage);
+ * 2. else the store that belongs to the platform's request context.
+ * Undefined when nothing says which request is running.
+ */
+function currentStore(state: ServerState, create: boolean): ScopeStore | undefined {
+  const own = state.storage ? state.storage.getStore() : state.syncStore;
+  if (own) return own;
+  const request = platformRequestContext();
+  if (!request) return undefined;
+  const known = (state.byRequestContext ??= new WeakMap<object, ScopeStore>());
+  let store = known.get(request);
+  if (!store && create) {
+    store = { scope: null };
+    known.set(request, store);
+  }
+  return store;
+}
+
+/**
+ * The scope a setUser()/setTag()/addBreadcrumb() call writes to: the scope of
+ * the current request, or the process-wide scope while init()'s caller is
+ * still running (`register()` in instrumentation.js). Anywhere else the SDK
+ * cannot tell which request the data belongs to, and writing it to the
+ * process-wide scope would put it on other requests' events: it is ignored.
+ */
+function writableScope(method: string): Scope | null {
+  const state = getServerState();
+  const client = state.client;
+  if (!client) return null;
+  const own = state.storage ? state.storage.getStore() : state.syncStore;
+  if (own) return (own.scope ??= new Scope());
+  if (state.starting) return client.scope;
+  const store = currentStore(state, true);
+  if (store) return (store.scope ??= new Scope());
+  if (!state.warnedNoRequest) {
+    state.warnedNoRequest = true;
+    console.warn(
+      `[cronitor-browser/nextjs/server] ${method}() was called where the SDK cannot tell which request is ` +
+        'running, so it was ignored: the data would otherwise appear on the events of other requests. ' +
+        'Wrap the code in withScope(() => ...), or pass the data to the capture call ' +
+        "(captureException(error, { captureContext: { user, tags } })). For data that belongs on every event, " +
+        'call the setter right after init().',
+    );
+  }
+  return null;
+}
+
+/** Puts the data of `top` over the data of `base`. Breadcrumbs of both are kept, the newest `maxBreadcrumbs`. */
+function layerScope(base: Scope, top: Scope, maxBreadcrumbs: number): void {
+  if (top.user) base.setUser(top.user);
+  base.setTags(top.tags);
+  for (const name of Object.keys(top.contexts)) {
+    base.setContext(name, top.contexts[name]);
+  }
+  base.setExtras(top.extra);
+  if (top.breadcrumbs.length > 0) {
+    const all = base.breadcrumbs.concat(top.breadcrumbs);
+    base.breadcrumbs = maxBreadcrumbs > 0 ? all.slice(-maxBreadcrumbs) : [];
+  }
+  if (top.fingerprint) base.setFingerprint(top.fingerprint);
+  if (top.transaction !== undefined) base.setTransaction(top.transaction);
+}
+
 export function init(options: CronitorBrowserOptions = {}): NextServerClient {
   const client = new NextServerClient(options);
-  getServerState().client = client;
+  const state = getServerState();
+  state.client = client;
+  if (state.storage === undefined) state.storage = createAsyncStorage();
+  installRequestHook(state);
+  // Scope setters called by the code that called init() set process-wide
+  // data. The window closes before any other code can run.
+  state.starting = true;
+  Promise.resolve().then(() => {
+    state.starting = false;
+  });
   return client;
 }
 
@@ -468,37 +660,55 @@ export function captureMessage(
 }
 
 export function setUser(user: User | null): void {
-  getServerState().client?.scope.setUser(user);
+  writableScope('setUser')?.setUser(user);
 }
 
 export function setTag(key: string, value: string): void {
-  getServerState().client?.scope.setTag(key, value);
+  writableScope('setTag')?.setTag(key, value);
 }
 
 export function setTags(tags: Record<string, string>): void {
-  getServerState().client?.scope.setTags(tags);
+  writableScope('setTags')?.setTags(tags);
 }
 
 export function setContext(name: string, context: Record<string, unknown> | null): void {
-  getServerState().client?.scope.setContext(name, context);
+  writableScope('setContext')?.setContext(name, context);
 }
 
 export function setExtra(key: string, value: unknown): void {
-  getServerState().client?.scope.setExtra(key, value);
+  writableScope('setExtra')?.setExtra(key, value);
 }
 
 export function setExtras(extras: Record<string, unknown>): void {
-  getServerState().client?.scope.setExtras(extras);
+  writableScope('setExtras')?.setExtras(extras);
 }
 
 export function addBreadcrumb(breadcrumb: Breadcrumb, hint?: BreadcrumbHint): void {
   getServerState().client?.addBreadcrumb(breadcrumb, hint);
 }
 
+/**
+ * Runs `callback` with a scope of its own, a copy of the current request's.
+ * What the callback sets (through the `scope` argument or the setters of this
+ * module) is on the events captured inside it, also after an `await`, and on
+ * no other event.
+ */
 export function withScope<T>(callback: (scope: Scope) => T): T {
-  const client = getServerState().client;
-  if (!client) return callback(new Scope());
-  return client.withScope(callback);
+  const state = getServerState();
+  if (state.storage === undefined) state.storage = createAsyncStorage();
+  const parent = currentStore(state, false);
+  const scope = parent && parent.scope ? parent.scope.clone() : new Scope();
+  const store: ScopeStore = { scope };
+  if (state.storage) return state.storage.run(store, () => callback(scope));
+  // No AsyncLocalStorage: the scope lasts for the synchronous part of the
+  // callback. After an await nothing tells this call from another one.
+  const previous = state.syncStore;
+  state.syncStore = store;
+  try {
+    return callback(scope);
+  } finally {
+    state.syncStore = previous ?? null;
+  }
 }
 
 export function flush(timeoutMs?: number): Promise<boolean> {
@@ -510,6 +720,12 @@ export function close(timeoutMs?: number): Promise<boolean> {
   const state = getServerState();
   const client = state.client;
   state.client = null;
+  state.starting = false;
+  state.warnedNoRequest = false;
+  if (state.stopRequestHook) state.stopRequestHook();
+  state.stopRequestHook = null;
+  // The next init() looks for AsyncLocalStorage again.
+  state.storage = undefined;
   return client ? client.flush(timeoutMs) : Promise.resolve(true);
 }
 
@@ -548,18 +764,16 @@ export async function onRequestError(
   if (context?.renderSource) nextjsCtx.render_source = context.renderSource;
   if (context?.revalidateReason) nextjsCtx.revalidate_reason = context.revalidateReason;
 
-  client.withScope((scope) => {
-    scope.setTransaction(`${method} ${route}`);
-    client.captureException(error, {
-      mechanism: {
-        type: 'auto.function.nextjs.on_request_error',
-        handled: false,
-      },
-      request: reqInfo,
-      contexts: {
-        nextjs: nextjsCtx,
-      },
-    });
+  client.captureException(error, {
+    mechanism: {
+      type: 'auto.function.nextjs.on_request_error',
+      handled: false,
+    },
+    request: reqInfo,
+    contexts: {
+      nextjs: nextjsCtx,
+    },
+    captureContext: { transaction: `${method} ${route}` },
   });
 
   await client.flush(2000);

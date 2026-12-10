@@ -1,0 +1,317 @@
+// Unit tests of the Next.js server entry (src/nextjs-server.ts) without Next.js.
+// The real-application tests are in test/nextjs/ (scripts/test-nextjs.mjs).
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import * as Cronitor from '../src/nextjs-server';
+import type { CronitorBrowserOptions, CronitorEvent } from '../src/types';
+
+const INGEST_KEY = '0'.repeat(32); // fake key: the transport below never opens a connection
+const NEXT_REQUEST_CONTEXT = Symbol.for('@next/request-context');
+const globals = globalThis as Record<symbol, unknown>;
+
+/** Initialises the SDK with a transport that keeps the events in memory. */
+function start(options: CronitorBrowserOptions = {}): CronitorEvent[] {
+  const events: CronitorEvent[] = [];
+  Cronitor.init({
+    ingestKey: INGEST_KEY,
+    transport: (request) => {
+      events.push(request.event);
+      return { status: 200 };
+    },
+    ...options,
+  });
+  return events;
+}
+
+const sleep = (ms = 5) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Lets `count` async chains wait until all of them have arrived. */
+function meetingPoint(count: number): () => Promise<void> {
+  let arrived = 0;
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return () => {
+    arrived += 1;
+    if (arrived >= count) open();
+    return opened;
+  };
+}
+
+/** Collects console.warn calls until `restore()`. */
+function captureWarnings(): { lines: string[]; restore: () => void } {
+  const original = console.warn;
+  const lines: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    lines.push(args.map(String).join(' '));
+  };
+  return { lines, restore: () => (console.warn = original) };
+}
+
+const byMessage = (events: CronitorEvent[], message: string) => events.find((e) => e.message === message);
+const byError = (events: CronitorEvent[], value: string) =>
+  events.find((e) => e.exception?.values?.some((v) => v.value === value));
+const crumbs = (event: CronitorEvent | undefined) => (event?.breadcrumbs ?? []).map((c) => c.message);
+
+const REQUEST = { path: '/api/x', method: 'GET', headers: {} };
+const CONTEXT = { routerKind: 'App Router', routePath: '/api/x', routeType: 'route' };
+
+afterEach(async () => {
+  await Cronitor.close();
+  delete globals[NEXT_REQUEST_CONTEXT];
+});
+
+describe('Next.js server entry: scope per request', () => {
+  it('keeps the data of overlapping withScope calls apart, across await', async () => {
+    const events = start();
+    await sleep();
+    const meet = meetingPoint(2);
+    const work = (who: string) =>
+      Cronitor.withScope(async (scope) => {
+        scope.setExtra('via-scope-argument', who);
+        Cronitor.setUser({ id: who });
+        Cronitor.setTag('who', who);
+        Cronitor.setContext('account', { owner: who });
+        Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+        await meet();
+        await sleep();
+        Cronitor.captureMessage(`message ${who}`);
+        Cronitor.captureException(new Error(`error ${who}`));
+      });
+    await Promise.all([work('alice'), work('bob')]);
+    Cronitor.captureMessage('outside');
+    await Cronitor.flush();
+
+    for (const who of ['alice', 'bob']) {
+      for (const event of [byMessage(events, `message ${who}`), byError(events, `error ${who}`)]) {
+        assert.ok(event, `event of ${who}`);
+        assert.deepEqual(event.user, { id: who });
+        assert.equal(event.tags?.who, who);
+        assert.deepEqual(event.contexts?.account, { owner: who });
+        assert.deepEqual(event.extra, { 'via-scope-argument': who });
+        assert.deepEqual(crumbs(event), [`crumb ${who}`]);
+      }
+    }
+    const outside = byMessage(events, 'outside');
+    assert.ok(outside);
+    assert.equal(outside.user, undefined);
+    assert.equal(outside.tags?.who, undefined);
+    assert.equal(outside.contexts?.account, undefined);
+    assert.equal(outside.extra, undefined);
+    assert.equal(outside.breadcrumbs, undefined);
+  });
+
+  it('applies what is set right after init() to every event, under the data of the request', async () => {
+    const events = start();
+    Cronitor.setTag('region', 'eu-1');
+    Cronitor.setTag('who', 'nobody');
+    Cronitor.setContext('deployment', { id: 'd-1' });
+    await sleep();
+
+    await Cronitor.withScope(async () => {
+      Cronitor.setTag('who', 'alice');
+      await sleep();
+      Cronitor.captureMessage('inside');
+    });
+    Cronitor.captureMessage('outside');
+    await Cronitor.flush();
+
+    const inside = byMessage(events, 'inside');
+    const outside = byMessage(events, 'outside');
+    assert.deepEqual(inside?.tags, { runtime: 'nodejs', region: 'eu-1', who: 'alice' });
+    assert.deepEqual(outside?.tags, { runtime: 'nodejs', region: 'eu-1', who: 'nobody' });
+    assert.deepEqual(inside?.contexts?.deployment, { id: 'd-1' });
+    assert.deepEqual(outside?.contexts?.deployment, { id: 'd-1' });
+  });
+
+  it('gives every request of a Node.js HTTP server its own scope, also for onRequestError', async () => {
+    const events = start();
+    await sleep();
+    const meet = meetingPoint(2);
+
+    // Sets the user in a helper, after an await, the way an application reads a session.
+    const authenticate = async (who: string) => {
+      await sleep(1);
+      Cronitor.setUser({ id: who });
+      Cronitor.setTag('who', who);
+    };
+    const handle = async (who: string | null): Promise<void> => {
+      if (!who) {
+        Cronitor.captureMessage('message anonymous');
+        return;
+      }
+      await authenticate(who);
+      Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+      await meet();
+      Cronitor.captureMessage(`message ${who}`);
+      throw new Error(`error ${who}`);
+    };
+    const server = http.createServer((req, res) => {
+      const who = new URL(req.url ?? '/', 'http://localhost').searchParams.get('who');
+      // Like Next.js: the framework awaits the handler and calls the hook itself.
+      handle(who)
+        .catch((err) => Cronitor.onRequestError(err, REQUEST, CONTEXT))
+        .then(() => res.end('ok'));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    // One keep-alive connection per client, reused for the later request.
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    const get = (path: string) =>
+      new Promise<void>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path, agent }, (res) => {
+            res.resume();
+            res.on('end', resolve);
+          })
+          .on('error', reject);
+      });
+    try {
+      await Promise.all([get('/?who=alice'), get('/?who=bob')]);
+      await get('/');
+      await Cronitor.flush();
+    } finally {
+      agent.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+
+    for (const who of ['alice', 'bob']) {
+      for (const event of [byMessage(events, `message ${who}`), byError(events, `error ${who}`)]) {
+        assert.ok(event, `event of ${who}`);
+        assert.deepEqual(event.user, { id: who });
+        assert.equal(event.tags?.who, who);
+        assert.deepEqual(crumbs(event), [`crumb ${who}`]);
+      }
+    }
+    const anonymous = byMessage(events, 'message anonymous');
+    assert.ok(anonymous);
+    assert.equal(anonymous.user, undefined);
+    assert.equal(anonymous.tags?.who, undefined);
+    assert.equal(anonymous.breadcrumbs, undefined);
+    assert.equal(events.length, 5);
+  });
+
+  it("uses the platform's request context (Edge runtime, Vercel) to tell requests apart", async () => {
+    // What the Edge sandbox of Next.js and the Vercel launchers publish: an
+    // object with get() that returns one object per request.
+    const platform = new AsyncLocalStorage<object>();
+    globals[NEXT_REQUEST_CONTEXT] = { get: () => platform.getStore() };
+    const events = start();
+    await sleep();
+    const meet = meetingPoint(2);
+
+    const authenticate = async (who: string) => {
+      await sleep(1);
+      Cronitor.setUser({ id: who });
+    };
+    const request = (who: string) =>
+      platform.run({ waitUntil: () => undefined }, async () => {
+        try {
+          await authenticate(who);
+          await meet();
+          Cronitor.captureMessage(`message ${who}`);
+          throw new Error(`error ${who}`);
+        } catch (err) {
+          await Cronitor.onRequestError(err, REQUEST, CONTEXT);
+        }
+      });
+    await Promise.all([request('alice'), request('bob')]);
+    await platform.run({ waitUntil: () => undefined }, async () => {
+      Cronitor.captureMessage('message anonymous');
+    });
+    await Cronitor.flush();
+
+    for (const who of ['alice', 'bob']) {
+      assert.deepEqual(byMessage(events, `message ${who}`)?.user, { id: who });
+      assert.deepEqual(byError(events, `error ${who}`)?.user, { id: who });
+    }
+    const anonymous = byMessage(events, 'message anonymous');
+    assert.ok(anonymous);
+    assert.equal(anonymous.user, undefined);
+  });
+
+  it('ignores a write that belongs to no request, and says so once', async () => {
+    const warnings = captureWarnings();
+    try {
+      const events = start();
+      await sleep();
+      // Neither in a request nor right after init(): for example a timer.
+      Cronitor.setUser({ id: 'alice' });
+      Cronitor.setTag('who', 'alice');
+      Cronitor.setContext('account', { owner: 'alice' });
+      Cronitor.setExtra('k', 'v');
+      Cronitor.addBreadcrumb({ message: 'crumb alice' });
+      Cronitor.captureMessage('message');
+      await Cronitor.flush();
+
+      const [event] = events;
+      assert.equal(event.user, undefined);
+      assert.deepEqual(event.tags, { runtime: 'nodejs' });
+      assert.equal(event.contexts?.account, undefined);
+      assert.equal(event.extra, undefined);
+      assert.equal(event.breadcrumbs, undefined);
+      assert.equal(warnings.lines.length, 1, warnings.lines.join('\n'));
+      assert.match(warnings.lines[0], /setUser\(\)/);
+      assert.match(warnings.lines[0], /withScope/);
+    } finally {
+      warnings.restore();
+    }
+  });
+
+  it('does not trust a request context that is a new object on every read', async () => {
+    const warnings = captureWarnings();
+    try {
+      // Some adapters build the object in get(): it cannot identify a request.
+      globals[NEXT_REQUEST_CONTEXT] = { get: () => ({ waitUntil: () => undefined }) };
+      const events = start();
+      await sleep();
+      Cronitor.setUser({ id: 'alice' });
+      Cronitor.captureMessage('message');
+      await Cronitor.flush();
+      assert.equal(events[0].user, undefined);
+      assert.equal(warnings.lines.length, 1);
+    } finally {
+      warnings.restore();
+    }
+  });
+
+  it('fails safe without AsyncLocalStorage: nothing crosses from one chain to another', async () => {
+    const warnings = captureWarnings();
+    const proc = process as { getBuiltinModule?: unknown };
+    const original = proc.getBuiltinModule;
+    proc.getBuiltinModule = undefined;
+    try {
+      const events = start();
+      await sleep();
+      const meet = meetingPoint(2);
+      const work = (who: string) =>
+        Cronitor.withScope(async (scope) => {
+          scope.setTag('who', who);
+          Cronitor.setUser({ id: who });
+          Cronitor.captureMessage(`before await ${who}`);
+          await meet();
+          Cronitor.setTag('late', who);
+          Cronitor.captureMessage(`after await ${who}`);
+        });
+      await Promise.all([work('alice'), work('bob')]);
+      await Cronitor.flush();
+
+      for (const who of ['alice', 'bob']) {
+        // The synchronous part of withScope works as before.
+        const before = byMessage(events, `before await ${who}`);
+        assert.deepEqual(before?.user, { id: who });
+        assert.equal(before?.tags?.who, who);
+        // After an await nothing says which chain is running: no data at all.
+        const after = byMessage(events, `after await ${who}`);
+        assert.ok(after);
+        assert.equal(after.user, undefined);
+        assert.deepEqual(after.tags, { runtime: 'nodejs' });
+      }
+      assert.equal(warnings.lines.length, 1);
+    } finally {
+      proc.getBuiltinModule = original;
+      warnings.restore();
+    }
+  });
+});

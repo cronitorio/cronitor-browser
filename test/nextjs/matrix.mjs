@@ -19,6 +19,10 @@ export const FEATURES = {
   instrumentationClient:
     'no `instrumentation-client.ts` before Next.js 15.3. It is the file the README uses for the ' +
     'browser init and for `onRouterTransitionStart`',
+  edgeRequestContext:
+    'the Edge sandbox of Next.js 14 does not publish the context of the current request ' +
+    '(`@next/request-context`, Next.js 15.0 and later), so on the Edge runtime the SDK cannot tell requests ' +
+    'apart on its own there',
 };
 
 export const MATRIX = {
@@ -36,6 +40,7 @@ export const MATRIX = {
       // captureMessage calls produce events.
       onRequestError: false,
       instrumentationClient: false,
+      edgeRequestContext: false,
     },
   },
   15: {
@@ -43,13 +48,13 @@ export const MATRIX = {
     react: '19',
     typesReact: '19',
     overlays: ['instrumentation-client'],
-    features: { onRequestError: true, instrumentationClient: true },
+    features: { onRequestError: true, instrumentationClient: true, edgeRequestContext: true },
   },
   16: {
     next: '16',
     react: '19',
     typesReact: '19',
     overlays: ['instrumentation-client'],
-    features: { onRequestError: true, instrumentationClient: true },
+    features: { onRequestError: true, instrumentationClient: true, edgeRequestContext: true },
   },
 };

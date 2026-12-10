@@ -1,7 +1,7 @@
 // The scenarios that scripts/test-nextjs.mjs runs against the fixture
 // application, and what each of them asserts about the events in the sink.
 //
-// A scenario gets `{ sid, t, baseUrl, sink, httpRequest, browser, major, features }`:
+// A scenario gets `{ sid, t, baseUrl, sink, httpRequest, serverLog, browser, major, features }`:
 // `sid` is a unique id that the runner sends as `?case=<sid>` and that the
 // fixture puts into the error message, so the events of one scenario can be
 // told from all others. `t` collects failures (lib/checks.mjs). `requires`
@@ -103,6 +103,8 @@ function checkCommon(t, ctx, event) {
 function checkServerRuntime(t, event, runtime) {
   const rt = RUNTIMES[runtime];
   t.equal(event.tags?.runtime, rt.tag, 'tags.runtime');
+  // Set once in register(), right after init(): on every event of the process.
+  t.equal(event.tags?.deployment, 'fixture', 'tags.deployment');
   t.equal(event.contexts?.runtime?.name, rt.contextName, 'contexts.runtime.name');
   t.equal(event.platform, rt.platform, 'platform');
   t.ok(event.sdk?.integrations?.includes('NextjsServer'), 'sdk.integrations contains NextjsServer');
@@ -381,7 +383,7 @@ function serverScenarios(runtime) {
         t.equal(body.eventId, event.event_id, 'event id returned by captureMessage');
         t.equal(event.message, `server message ${sid}`, 'message');
         t.equal(event.level, 'warning', 'level');
-        t.equal(event.tags, { runtime: rt.tag, feature: 'checkout' }, 'tags');
+        t.equal(event.tags, { runtime: rt.tag, deployment: 'fixture', feature: 'checkout' }, 'tags');
         t.equal(event.breadcrumbs?.length, 1, 'number of breadcrumbs');
         const crumb = event.breadcrumbs?.[0] ?? {};
         t.equal(
@@ -390,6 +392,129 @@ function serverScenarios(runtime) {
           'breadcrumb',
         );
         t.ok(typeof crumb.timestamp === 'number', 'breadcrumb.timestamp is a number');
+      },
+    },
+  ];
+}
+
+// ---- scope per request -----------------------------------------------------------
+//
+// Two requests overlap on purpose (the fixture makes each wait for the other)
+// and set a different user, tag and breadcrumb. Every event must carry the
+// data of its own request and nothing of the other one.
+
+/** The user, tag and breadcrumb that the request of `who` set, and the process-wide tag. */
+function checkOwnScope(t, record, sid, who, label) {
+  const event = record.event;
+  t.equal(event.user, { id: who }, `${label}: user`);
+  t.equal(event.tags?.who, who, `${label}: tags.who`);
+  t.equal(event.tags?.deployment, 'fixture', `${label}: tags.deployment`);
+  t.equal((event.breadcrumbs ?? []).map((c) => c.message), [`crumb ${sid} ${who}`], `${label}: breadcrumbs`);
+}
+
+/** Nothing that a request set: only the process-wide tag. */
+function checkNoRequestScope(t, record, label) {
+  const event = record.event;
+  t.equal(event.user, undefined, `${label}: user`);
+  t.equal(event.tags?.who, undefined, `${label}: tags.who`);
+  t.equal(event.tags?.deployment, 'fixture', `${label}: tags.deployment`);
+  t.equal(event.breadcrumbs, undefined, `${label}: breadcrumbs`);
+}
+
+const eventWith = (records, text) => records.find((r) => r.raw.includes(text));
+
+function scopeScenarios(runtime) {
+  const rt = RUNTIMES[runtime];
+  const on = `(${rt.label})`;
+  return [
+    {
+      id: `scope-isolation-${runtime}`,
+      title: `two overlapping requests keep their own user, tag and breadcrumb ${on}`,
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        // On the Node.js runtime the SDK gives every incoming HTTP request its
+        // own scope. On the Edge runtime it goes by the request context that
+        // Next.js publishes (15.0 and later).
+        const isolated = runtime === 'node' || ctx.features.edgeRequestContext;
+        const failing = ctx.features.onRequestError;
+        t.expectedEvents = failing ? 5 : 3;
+        const url = (who) => `${ctx.baseUrl}/api/${runtime}/scope?case=${sid}&who=${who}${failing ? '&fail=1' : ''}`;
+        const responses = await Promise.all([ctx.httpRequest(url('alice')), ctx.httpRequest(url('bob'))]);
+        const status = failing ? 500 : 200;
+        t.equal(responses.map((r) => r.status), [status, status], 'response statuses');
+        const records = await sink.waitFor(sid, failing ? 4 : 2);
+
+        for (const who of ['alice', 'bob']) {
+          const message = eventWith(records, `scope message ${sid} ${who}`);
+          if (!t.ok(message, `no captureMessage event for the request of ${who}`)) continue;
+          if (isolated) {
+            checkOwnScope(t, message, sid, who, `captureMessage of ${who}`);
+          } else {
+            // Fail safe: the SDK cannot tell the two requests apart, so it
+            // keeps what they set off every event (and warns, see below).
+            checkNoRequestScope(t, message, `captureMessage of ${who}`);
+          }
+          if (!failing) continue;
+          const error = eventWith(records, `scope boom ${sid} ${who}`);
+          if (!t.ok(error, `no onRequestError event for the request of ${who}`)) continue;
+          t.equal(primaryException(error.event)?.mechanism?.type, 'auto.function.nextjs.on_request_error', 'mechanism.type');
+          if (runtime === 'node') {
+            checkOwnScope(t, error, sid, who, `onRequestError event of ${who}`);
+          } else {
+            // `next start` reports the error of an Edge route handler through
+            // the Node.js copy of the hook (see edgeHandlerQuirk). That copy
+            // does not see what the handler set in the Edge sandbox, and must
+            // not put anything else in its place.
+            checkNoRequestScope(t, error, `onRequestError event of ${who}`);
+          }
+        }
+        if (!isolated) {
+          t.includes(ctx.serverLog(), 'cannot tell which request is running', 'server log');
+        }
+
+        // A later request that sets nothing must not inherit anything.
+        const res = await ctx.httpRequest(`${ctx.baseUrl}/api/${runtime}/scope?case=${sid}`);
+        t.equal(res.status, 200, 'response status of the later request');
+        const [later] = await sink.waitFor(`scope message ${sid} anonymous`);
+        checkNoRequestScope(t, later, 'event of a later request that set nothing');
+      },
+    },
+    {
+      id: `scope-isolation-rsc-${runtime}`,
+      title: `two overlapping server component renders: each onRequestError event has its own user ${on}`,
+      requires: runtime === 'edge' ? ['onRequestError', 'edgeRequestContext'] : ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 2;
+        const url = (who) => `${ctx.baseUrl}/rsc/${runtime}/scope?case=${sid}&who=${who}`;
+        await Promise.all([ctx.httpRequest(url('alice')), ctx.httpRequest(url('bob'))]);
+        const records = await sink.waitFor(sid, 2);
+        for (const who of ['alice', 'bob']) {
+          const error = eventWith(records, `scope render boom ${sid} ${who}`);
+          if (!t.ok(error, `no onRequestError event for the request of ${who}`)) continue;
+          checkServerRuntime(t, error.event, runtime);
+          t.equal(primaryException(error.event)?.mechanism?.type, 'auto.function.nextjs.on_request_error', 'mechanism.type');
+          t.equal(error.event.user, { id: who }, `onRequestError event of ${who}: user`);
+          t.equal(error.event.tags?.who, who, `onRequestError event of ${who}: tags.who`);
+        }
+      },
+    },
+    {
+      id: `scope-with-scope-${runtime}`,
+      title: `withScope around a handler keeps its data across await, apart from an overlapping request ${on}`,
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 2;
+        const url = (who) => `${ctx.baseUrl}/api/${runtime}/scope-wrapped?case=${sid}&who=${who}`;
+        const responses = await Promise.all([ctx.httpRequest(url('alice')), ctx.httpRequest(url('bob'))]);
+        t.equal(responses.map((r) => r.status), [200, 200], 'response statuses');
+        const records = await sink.waitFor(sid, 2);
+        for (const who of ['alice', 'bob']) {
+          const message = eventWith(records, `wrapped scope message ${sid} ${who}`);
+          if (!t.ok(message, `no captureMessage event for the request of ${who}`)) continue;
+          checkServerRuntime(t, message.event, runtime);
+          checkOwnScope(t, message, sid, who, `captureMessage of ${who}`);
+        }
       },
     },
   ];
@@ -764,6 +889,8 @@ const browserScenarios = [
 export const scenarios = [
   ...serverScenarios('node'),
   ...serverScenarios('edge'),
+  ...scopeScenarios('node'),
+  ...scopeScenarios('edge'),
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,
