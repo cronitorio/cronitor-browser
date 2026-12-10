@@ -1,20 +1,33 @@
 name: CI
 
+# A push to a pull request branch already runs through pull_request, so push is limited to main.
+# pull_request has no branch filter, so a pull request stacked on another one still runs.
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# A new commit on a pull request stops the run for the commit before it. Runs on main finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    # Typecheck, build and the unit tests. 18 is the minimum in "engines".
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [18, 20, 22, 24, 26]
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -22,3 +35,84 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+
+  browser:
+    # The built SDK on a page in a real browser, sending to a sink on 127.0.0.1.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+
+  react:
+    # ErrorBoundary and the root error handlers with each React major the package supports.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        react: ['16.8', '17', '18', '19']
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install React ${{ matrix.react }}
+        env:
+          REACT: ${{ matrix.react }}
+        run: |
+          npm install --no-save "react@$REACT" "react-dom@$REACT"
+          node -e "
+            const version = require('react/package.json').version;
+            console.log('react ' + version);
+            if (!version.startsWith(process.env.REACT + '.')) process.exit(1);
+          "
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:react
+
+  package:
+    # Packs the tarball npm would publish and uses it from empty projects: require, import,
+    # TypeScript consumers, and a plain Node process with no browser globals.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [18, 22]
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run test:package
+
+  size:
+    # Reports the minified and gzipped size of each entry point. It does not fail on growth.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Bundle sizes
+        run: |
+          npm run --silent size > "$RUNNER_TEMP/size.txt"
+          cat "$RUNNER_TEMP/size.txt"
+          { echo '```'; cat "$RUNNER_TEMP/size.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
