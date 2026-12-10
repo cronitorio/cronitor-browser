@@ -174,6 +174,12 @@ export async function GET() {
   }
   ```
 
+#### Errors outside a request
+
+Next.js passes `onRequestError` what a request handler or a render throws. On the Node.js runtime the SDK also reports an exception that nothing caught, for example one thrown in a timer or in an event listener. It only observes (`uncaughtExceptionMonitor`): Next.js still logs the error, and the process goes on or exits exactly as it would without the SDK. `captureUncaughtExceptions: false` in `init()` turns this off.
+
+Unhandled promise rejections are not reported. Next.js logs them and goes on (many come from data that was requested early and then not needed), and Node.js has no way to observe them without taking part in whether the process exits. Report the ones that matter yourself: `promise.catch((error) => Cronitor.captureException(error))`. On the Edge runtime nothing outside `onRequestError` and your own capture calls is reported.
+
 ## Options
 
 | Option | Type | Default | Description |

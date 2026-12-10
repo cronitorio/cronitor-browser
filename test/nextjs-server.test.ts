@@ -3,16 +3,57 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as Cronitor from '../src/nextjs-server';
-import type { CronitorBrowserOptions, CronitorEvent } from '../src/types';
+import type { CronitorEvent } from '../src/types';
 
 const INGEST_KEY = '0'.repeat(32); // fake key: the transport below never opens a connection
+
+// The uncaught-exception tests run this file again as a plain script (not as a
+// test): a process that dies of an uncaught exception cannot be a test.
+const CHILD_MODE = process.env.CRONITOR_SERVER_TEST_CHILD;
+if (CHILD_MODE) {
+  Cronitor.init({
+    ingestKey: INGEST_KEY,
+    captureUncaughtExceptions: CHILD_MODE !== 'off',
+    transport: (request) => {
+      const exception = request.event.exception?.values?.[0];
+      console.log(`EVENT ${JSON.stringify({ value: exception?.value, mechanism: exception?.mechanism })}`);
+      return { status: 200 };
+    },
+  });
+  if (CHILD_MODE === 'listener') {
+    // The application handles uncaught exceptions itself and goes on.
+    process.on('uncaughtException', () => {
+      console.log('APPLICATION HANDLER');
+      setTimeout(() => console.log('STILL RUNNING'), 20);
+    });
+  }
+  setTimeout(() => {
+    throw new Error('timer boom');
+  }, 5);
+}
+const suite: typeof describe = CHILD_MODE ? ((() => undefined) as unknown as typeof describe) : describe;
+
+function runChild(mode: string) {
+  const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+    env: { ...process.env, CRONITOR_SERVER_TEST_CHILD: mode, NODE_TEST_CONTEXT: '' },
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  const events = result.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('EVENT '))
+    .map((line) => JSON.parse(line.slice(6)));
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, events };
+}
 const NEXT_REQUEST_CONTEXT = Symbol.for('@next/request-context');
 const globals = globalThis as Record<symbol, unknown>;
 
 /** Initialises the SDK with a transport that keeps the events in memory. */
-function start(options: CronitorBrowserOptions = {}): CronitorEvent[] {
+function start(options: Cronitor.NextServerOptions = {}): CronitorEvent[] {
   const events: CronitorEvent[] = [];
   Cronitor.init({
     ingestKey: INGEST_KEY,
@@ -57,12 +98,14 @@ const crumbs = (event: CronitorEvent | undefined) => (event?.breadcrumbs ?? []).
 const REQUEST = { path: '/api/x', method: 'GET', headers: {} };
 const CONTEXT = { routerKind: 'App Router', routePath: '/api/x', routeType: 'route' };
 
-afterEach(async () => {
-  await Cronitor.close();
-  delete globals[NEXT_REQUEST_CONTEXT];
-});
+if (!CHILD_MODE) {
+  afterEach(async () => {
+    await Cronitor.close();
+    delete globals[NEXT_REQUEST_CONTEXT];
+  });
+}
 
-describe('Next.js server entry: scope per request', () => {
+suite('Next.js server entry: scope per request', () => {
   it('keeps the data of overlapping withScope calls apart, across await', async () => {
     const events = start();
     await sleep();
@@ -316,7 +359,7 @@ describe('Next.js server entry: scope per request', () => {
   });
 });
 
-describe('Next.js server entry: duplicates', () => {
+suite('Next.js server entry: duplicates', () => {
   const failingRequest = (): Error => new Error('database is down');
 
   it('reports the same kind of error from different requests every time', async () => {
@@ -353,7 +396,7 @@ describe('Next.js server entry: duplicates', () => {
   });
 });
 
-describe('Next.js server entry: delivery and the response', () => {
+suite('Next.js server entry: delivery and the response', () => {
   /**
    * A transport whose deliveries stay open until `answer()`. The delivery of
    * the message 'stuck' stays open until `answerAll()`.
@@ -437,5 +480,50 @@ describe('Next.js server entry: delivery and the response', () => {
       ingest.answerAll();
       delete edge.EdgeRuntime;
     }
+  });
+});
+
+suite('Next.js server entry: uncaught exceptions on the Node.js runtime', () => {
+  const EXPECTED = { value: 'timer boom', mechanism: { type: 'auto.node.onuncaughtexception', handled: false } };
+
+  it('reports an exception thrown in a timer and leaves the exit of the process as it is', () => {
+    const without = runChild('off');
+    const withCapture = runChild('on');
+    assert.deepEqual(without.events, []);
+    assert.deepEqual(withCapture.events, [EXPECTED]);
+    // Node.js ends a process with an uncaught exception with code 1 and
+    // prints the error. Both with and without the SDK's listener.
+    assert.equal(without.status, 1);
+    assert.equal(withCapture.status, 1);
+    assert.match(without.stderr, /Error: timer boom/);
+    assert.match(withCapture.stderr, /Error: timer boom/);
+  });
+
+  it("does not take the application's own uncaughtException handler away", () => {
+    const result = runChild('listener');
+    assert.deepEqual(result.events, [EXPECTED]);
+    assert.match(result.stdout, /APPLICATION HANDLER/);
+    assert.match(result.stdout, /STILL RUNNING/);
+    assert.equal(result.status, 0);
+  });
+
+  it('does not report the error again when onRequestError gets the same object', async () => {
+    const events = start();
+    const error = new Error('boom');
+    process.emit('uncaughtExceptionMonitor', error, 'uncaughtException');
+    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
+    await Cronitor.flush();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].exception?.values?.[0].mechanism?.type, 'auto.node.onuncaughtexception');
+  });
+
+  it('removes its listener on close()', async () => {
+    const before = process.listenerCount('uncaughtExceptionMonitor');
+    start();
+    assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before + 1);
+    start(); // a second init() does not add a second listener
+    assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before + 1);
+    await Cronitor.close();
+    assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before);
   });
 });

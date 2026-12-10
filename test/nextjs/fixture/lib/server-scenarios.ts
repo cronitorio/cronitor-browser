@@ -105,3 +105,23 @@ export function wrappedScopeRoute(request: Request): Promise<Response> {
     return Response.json({ ok: true });
   });
 }
+
+// ---- errors outside the request --------------------------------------------------
+
+// Answers 200 and leaves work behind that fails after the response: a timer
+// that throws, or a promise that rejects with nothing awaiting it. Next.js
+// does not pass either to `onRequestError`.
+export async function detachedRoute(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const id = caseOf(request);
+  if (url.searchParams.get('kind') === 'rejection') {
+    setTimeout(() => {
+      void Promise.reject(new Error(`detached rejection boom ${id}`));
+    }, 10);
+  } else {
+    setTimeout(() => {
+      throw new Error(`detached timer boom ${id}`);
+    }, 10);
+  }
+  return Response.json({ ok: true });
+}

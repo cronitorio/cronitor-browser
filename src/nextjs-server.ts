@@ -70,6 +70,17 @@ interface ScopeStore {
   scope: Scope | null;
 }
 
+/** Options of `init()` in `cronitor-browser/nextjs/server`. */
+export interface NextServerOptions extends CronitorBrowserOptions {
+  /**
+   * Node.js runtime: also report an exception that nothing caught, for example
+   * one thrown in a timer or in an event listener. `onRequestError` does not
+   * see those. The SDK only observes (`uncaughtExceptionMonitor`): whether
+   * the process goes on or exits stays as it is without the SDK. Default: true.
+   */
+  captureUncaughtExceptions?: boolean;
+}
+
 export interface NextRequestInfo {
   path: string;
   method: string;
@@ -556,6 +567,8 @@ interface ServerState {
   starting?: boolean;
   /** Removes the listener for incoming HTTP requests (Node.js runtime). */
   stopRequestHook?: (() => void) | null;
+  /** Removes the observer of uncaught exceptions (Node.js runtime). */
+  stopUncaughtObserver?: (() => void) | null;
   warnedNoRequest?: boolean;
 }
 
@@ -594,6 +607,54 @@ function installRequestHook(state: ServerState): void {
     state.stopRequestHook = () => {
       try {
         dc.unsubscribe!('http.server.request.start', onRequestStart);
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Node.js runtime: reports exceptions that nothing caught. Next.js passes
+ * `onRequestError` only what a request handler or a render throws; a throw in
+ * a timer or an event listener goes to the process instead.
+ *
+ * `uncaughtExceptionMonitor` is an observer by contract: Node.js emits it
+ * before it does what it would do anyway (call the `uncaughtException`
+ * listeners, which Next.js has, or end the process), and a listener for it
+ * changes neither. There is no such observer for unhandled promise
+ * rejections, and an `unhandledRejection` listener does change whether a
+ * process exits, so the SDK adds none. A rejection reaches this observer only
+ * where nothing else listens and Node.js raises it as an uncaught exception.
+ */
+function installUncaughtObserver(state: ServerState): void {
+  if (state.stopUncaughtObserver || isEdgeRuntime()) return;
+  const proc = (globalThis as {
+    process?: {
+      on?: (name: string, listener: (error: unknown, origin?: string) => void) => unknown;
+      removeListener?: (name: string, listener: (error: unknown, origin?: string) => void) => unknown;
+    };
+  }).process;
+  if (!proc || typeof proc.on !== 'function' || typeof proc.removeListener !== 'function') return;
+  const onUncaught = (error: unknown, origin?: string): void => {
+    try {
+      state.client?.captureException(error, {
+        mechanism: {
+          type: origin === 'unhandledRejection' ? 'auto.node.onunhandledrejection' : 'auto.node.onuncaughtexception',
+          handled: false,
+        },
+      });
+    } catch {
+      // An observer must never throw.
+    }
+  };
+  try {
+    proc.on('uncaughtExceptionMonitor', onUncaught);
+    state.stopUncaughtObserver = () => {
+      try {
+        proc.removeListener!('uncaughtExceptionMonitor', onUncaught);
       } catch {
         // ignore
       }
@@ -669,12 +730,18 @@ function layerScope(base: Scope, top: Scope, maxBreadcrumbs: number): void {
   if (top.transaction !== undefined) base.setTransaction(top.transaction);
 }
 
-export function init(options: CronitorBrowserOptions = {}): NextServerClient {
+export function init(options: NextServerOptions = {}): NextServerClient {
   const client = new NextServerClient(options);
   const state = getServerState();
   state.client = client;
   if (state.storage === undefined) state.storage = createAsyncStorage();
   installRequestHook(state);
+  if (client.enabled && options.captureUncaughtExceptions !== false) {
+    installUncaughtObserver(state);
+  } else if (state.stopUncaughtObserver) {
+    state.stopUncaughtObserver();
+    state.stopUncaughtObserver = null;
+  }
   // Scope setters called by the code that called init() set process-wide
   // data. The window closes before any other code can run.
   state.starting = true;
@@ -761,6 +828,8 @@ export function close(timeoutMs?: number): Promise<boolean> {
   state.warnedNoRequest = false;
   if (state.stopRequestHook) state.stopRequestHook();
   state.stopRequestHook = null;
+  if (state.stopUncaughtObserver) state.stopUncaughtObserver();
+  state.stopUncaughtObserver = null;
   // The next init() looks for AsyncLocalStorage again.
   state.storage = undefined;
   return client ? client.flush(timeoutMs) : Promise.resolve(true);

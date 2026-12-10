@@ -663,6 +663,59 @@ const wrongEntryScenarios = [
   },
 ];
 
+// ---- errors outside the request ----------------------------------------------------
+
+const waitForLog = async (ctx, text, timeoutMs = 5_000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (!ctx.serverLog().includes(text) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return ctx.serverLog().includes(text);
+};
+
+const detachedScenarios = [
+  {
+    id: 'server-uncaught-timer',
+    title: 'a timer that throws after the response is reported, and Next.js goes on as before (Node.js runtime)',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      const res = await ctx.httpRequest(`${ctx.baseUrl}/api/node/detached?case=${sid}&kind=timer`);
+      t.equal(res.status, 200, 'response status');
+      const [record] = await sink.waitFor(sid);
+      const event = record.event;
+      checkEnvelope(t, record);
+      checkCommon(t, ctx, event);
+      checkServerRuntime(t, event, 'node');
+      const exc = primaryException(event);
+      t.equal(exc?.type, 'Error', 'exception type');
+      t.equal(exc?.value, `detached timer boom ${sid}`, 'exception value');
+      t.equal(exc?.mechanism, { type: 'auto.node.onuncaughtexception', handled: false }, 'mechanism');
+      checkServerFrames(t, event);
+      // The SDK only observes. Next.js still logs the error itself and the
+      // server still answers.
+      t.ok(await waitForLog(ctx, `detached timer boom ${sid}`), 'Next.js did not log the uncaught exception');
+      const after = await ctx.httpRequest(`${ctx.baseUrl}/`);
+      t.equal(after.status, 200, 'response status of a request after the uncaught exception');
+    },
+  },
+  {
+    id: 'server-unhandled-rejection',
+    title: 'an unhandled rejection after the response is left to Next.js: no event (Node.js runtime)',
+    async run(ctx) {
+      const { t, sid } = ctx;
+      // Next.js logs unhandled rejections and goes on. Node.js has no way to
+      // observe them without taking part in that decision, so the SDK stays out.
+      t.expectedEvents = 0;
+      const res = await ctx.httpRequest(`${ctx.baseUrl}/api/node/detached?case=${sid}&kind=rejection`);
+      t.equal(res.status, 200, 'response status');
+      t.ok(await waitForLog(ctx, `detached rejection boom ${sid}`), 'Next.js did not log the unhandled rejection');
+      const after = await ctx.httpRequest(`${ctx.baseUrl}/`);
+      t.equal(after.status, 200, 'response status of a request after the unhandled rejection');
+    },
+  },
+];
+
 const controlFlowScenarios = [
   {
     id: 'app-not-found',
@@ -1071,6 +1124,7 @@ export const scenarios = [
   ...repeatedScenarios,
   ...slowIngestScenarios,
   ...wrongEntryScenarios,
+  ...detachedScenarios,
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,
