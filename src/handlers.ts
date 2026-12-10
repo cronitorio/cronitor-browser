@@ -6,6 +6,7 @@ export interface HandlerHooks {
   wasCaptured: (err: unknown) => boolean;
   markCaptured: (err: unknown) => void;
   onPageHide: () => void;
+  onPageShow: () => void;
 }
 
 const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
@@ -56,6 +57,8 @@ export function installHandlers(hooks: HandlerHooks): {
 } {
   const cleanups: Array<() => void> = [];
   const wrappedListeners = new WeakMap<Function, Function>();
+  // False after teardown. Callbacks wrapped by this installation can outlive it.
+  let installed = true;
 
   const etState = getEventTargetState();
   const wrappedFlag = etState ? etState.wrappedFlag : new WeakSet<Function>();
@@ -97,15 +100,19 @@ export function installHandlers(hooks: HandlerHooks): {
     return false;
   }
 
-  function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism): T {
+  /** Wraps a callback. Without a mechanism its error is not reported from here. */
+  function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism | null): T {
     if (typeof fn !== 'function' || wrappedFlag.has(fn)) return fn;
     const wrapped = {
       __cronitor_wrap__(this: unknown, ...args: unknown[]) {
         try {
           return fn.apply(this, args);
         } catch (err) {
+          // After teardown the client behind `hooks` is closed. Marking the error as captured
+          // here would hide it from the handlers of a later init().
+          if (!installed) throw err;
           ignoreNextOnError(err);
-          if (!hooks.wasCaptured(err)) {
+          if (mechanism && !hooks.wasCaptured(err)) {
             hooks.markCaptured(err);
             hooks.captureException(err, {
               mechanism,
@@ -130,21 +137,27 @@ export function installHandlers(hooks: HandlerHooks): {
         const rawErr = errEv.error;
         if (rawErr && hooks.wasCaptured(rawErr)) return;
 
-        if (rawErr !== undefined && rawErr !== null) {
-          hooks.markCaptured(rawErr);
-          hooks.captureException(rawErr, {
-            mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false },
-          });
-          return;
-        }
-
-        // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
+        // The place the browser names, as an Error. A thrown value without a stack of its
+        // own (a string, a number, null) takes its one frame from here.
         const synthetic = new Error(errEv.message || 'Unknown error');
+        // The stack of an Error created here describes this handler, not the failure.
+        synthetic.stack = '';
         if (errEv.filename) {
           const line = errEv.lineno || 0;
           const col = errEv.colno || 0;
           synthetic.stack = `${synthetic.name}: ${synthetic.message}\n    at ${errEv.filename}:${line}:${col}`;
         }
+
+        if (rawErr !== undefined && rawErr !== null) {
+          hooks.markCaptured(rawErr);
+          hooks.captureException(rawErr, {
+            mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false },
+            syntheticException: synthetic,
+          });
+          return;
+        }
+
+        // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
         hooks.captureException(synthetic, {
           mechanism: { type: 'auto.browser.global_handlers.onerror', handled: false, synthetic: true },
         });
@@ -198,15 +211,20 @@ export function installHandlers(hooks: HandlerHooks): {
     nativeAddEventListener.call(window, 'unhandledrejection', onRejection);
     cleanups.push(() => nativeRemoveEventListener.call(window, 'unhandledrejection', onRejection));
 
-    const onPageHide = () => {
-      try {
-        hooks.onPageHide();
-      } catch {
-        // ignore
-      }
-    };
-    nativeAddEventListener.call(window, 'pagehide', onPageHide);
-    cleanups.push(() => nativeRemoveEventListener.call(window, 'pagehide', onPageHide));
+    for (const [type, hook] of [
+      ['pagehide', hooks.onPageHide],
+      ['pageshow', hooks.onPageShow],
+    ] as const) {
+      const listener = () => {
+        try {
+          hook();
+        } catch {
+          // ignore
+        }
+      };
+      nativeAddEventListener.call(window, type, listener);
+      cleanups.push(() => nativeRemoveEventListener.call(window, type, listener));
+    }
   }
 
   if (typeof globalThis.setTimeout === 'function') {
@@ -278,19 +296,41 @@ export function installHandlers(hooks: HandlerHooks): {
     ) {
       if (active && typeof listener === 'function' && !wrappedFlag.has(listener)) {
         let wrapped = wrappedListeners.get(listener);
+        let set = etState.allWrappers.get(listener);
         if (!wrapped) {
-          wrapped = wrapCallback(listener, {
-            type: 'auto.browser.browserapierrors.addEventListener',
-            handled: false,
-            data: { event: type, handler: listener.name || '<anonymous>' },
-          });
+          // The development builds of React 16 to 18 call render functions and event
+          // handlers inside a listener for an event of their own, so that a debugger can
+          // pause on the error. React then gives the error to an error boundary or throws
+          // it again, and it is reported from there: not here, and not from the `error`
+          // event that the browser fires for this listener.
+          wrapped = wrapCallback(
+            listener,
+            type === 'react-invokeguardedcallback'
+              ? null
+              : {
+                  type: 'auto.browser.browserapierrors.addEventListener',
+                  handled: false,
+                  data: { event: type, handler: listener.name || '<anonymous>' },
+                },
+          );
           wrappedListeners.set(listener, wrapped);
-          let set = etState.allWrappers.get(listener);
           if (!set) {
             set = new Set<Function>();
             etState.allWrappers.set(listener, set);
           }
           set.add(wrapped);
+        }
+        // The DOM registers a listener once for one type and one capture flag. The listener
+        // may be registered already, as itself (before init()) or through the wrapper of an
+        // earlier init(). The browser cannot know that these are the same listener, so
+        // this registration replaces the earlier one.
+        try {
+          nativeRemoveEventListener.call(this, type, listener, options);
+          for (const other of set || []) {
+            if (other !== wrapped) nativeRemoveEventListener.call(this, type, other as EventListener, options);
+          }
+        } catch {
+          // not an EventTarget: the call below throws what the application expects
         }
         return delegateAdd.call(this, type, wrapped as EventListener, options);
       }
@@ -360,6 +400,7 @@ export function installHandlers(hooks: HandlerHooks): {
     nativeAddEventListener,
     nativeRemoveEventListener,
     teardown: () => {
+      installed = false;
       for (let i = cleanups.length - 1; i >= 0; i--) {
         try {
           cleanups[i]();

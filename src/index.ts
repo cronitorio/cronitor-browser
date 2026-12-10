@@ -40,27 +40,27 @@ export function captureMessage(
 }
 
 export function setUser(user: User | null): void {
-  getActiveClient()?.scope.setUser(user);
+  getActiveClient()?.currentScope().setUser(user);
 }
 
 export function setTag(key: string, value: string): void {
-  getActiveClient()?.scope.setTag(key, value);
+  getActiveClient()?.currentScope().setTag(key, value);
 }
 
 export function setTags(tags: Record<string, string>): void {
-  getActiveClient()?.scope.setTags(tags);
+  getActiveClient()?.currentScope().setTags(tags);
 }
 
 export function setContext(name: string, context: Record<string, unknown> | null): void {
-  getActiveClient()?.scope.setContext(name, context);
+  getActiveClient()?.currentScope().setContext(name, context);
 }
 
 export function setExtra(key: string, value: unknown): void {
-  getActiveClient()?.scope.setExtra(key, value);
+  getActiveClient()?.currentScope().setExtra(key, value);
 }
 
 export function setExtras(extras: Record<string, unknown>): void {
-  getActiveClient()?.scope.setExtras(extras);
+  getActiveClient()?.currentScope().setExtras(extras);
 }
 
 export function addBreadcrumb(breadcrumb: Breadcrumb, hint?: BreadcrumbHint): void {

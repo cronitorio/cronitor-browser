@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>cronitor-browser test page</title>
+  </head>
+  <body>
+    <main id="main" class="app shell">
+      <button id="save" class="btn primary" type="button">Save</button>
+      <button id="inline-throw" type="button" onclick="app.throwError('inline handler error')">Throw</button>
+      <input id="secret" class="field" type="password" />
+      <a id="hash-link" href="#section-2">Section 2</a>
+    </main>
+    <script src="/app.js"></script>
+    <script type="module">
+      import * as Cronitor from '/dist/index.mjs';
+      window.Cronitor = Cronitor;
+    </script>
+  </body>
+</html>

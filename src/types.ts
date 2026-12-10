@@ -152,5 +152,15 @@ export interface CronitorBrowserOptions {
   debug?: boolean;
   captureConsoleErrors?: boolean;
   httpClientErrors?: boolean;
+  /**
+   * Send query-string values. Default: false. Without it, every query
+   * parameter in a URL the SDK sends (the page URL, the `Referer` header,
+   * navigation and `fetch`/XHR breadcrumbs, and on the server the request URL
+   * and `query_string`) keeps its name and its value becomes `[Filtered]`.
+   * With `true` the values are sent, except those of sensitive names such as
+   * `token`, `password` or `session`. In this version the option controls
+   * query values only. Only the value `true` turns it on.
+   */
+  sendDefaultPii?: boolean;
   transport?: TransportFn;
 }

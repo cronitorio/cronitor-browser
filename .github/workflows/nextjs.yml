@@ -1,0 +1,64 @@
+name: Next.js
+
+# Builds real Next.js applications with the packed SDK and checks the events
+# they send (scripts/test-nextjs.mjs, test/nextjs/).
+#
+# A push to a pull request branch already runs through pull_request, so push is
+# limited to main. pull_request has no branch filter, so a pull request stacked
+# on another one still runs.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new commit on a pull request stops the run for the commit before it. Runs on main finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nextjs:
+    name: Next.js ${{ matrix.next }} (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # One row per Next.js major in the peer range (`next >=14`), each on a
+        # Node.js line that major supports. Playwright needs Node.js 20 or newer.
+        # test/nextjs/matrix.mjs says which React each major gets.
+        include:
+          - next: 14
+            node: 20
+          - next: 15
+            node: 22
+          - next: 16
+            node: 24
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          # The fixture has no lockfile (it takes the newest release of the
+          # Next.js major), so its package.json stands in for one.
+          cache-dependency-path: |
+            package-lock.json
+            test/nextjs/fixture/package.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same Playwright version as the fixture installs, so the browser matches.
+      - name: Install Chromium
+        run: npx --yes "playwright@$(node -p "require('./test/nextjs/fixture/package.json').devDependencies.playwright")" install --with-deps chromium
+
+      - name: Test with Next.js ${{ matrix.next }}
+        run: node scripts/test-nextjs.mjs --next ${{ matrix.next }}

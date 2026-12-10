@@ -58,7 +58,8 @@
         "types": "./dist/debug-ids.d.cts",
         "default": "./dist/debug-ids.cjs"
       }
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -83,13 +84,21 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
     "test": "node scripts/run-tests.mjs",
+    "test:browser": "node scripts/run-suite.mjs browser",
+    "test:react": "node scripts/run-suite.mjs react",
+    "test:package": "node scripts/run-suite.mjs package",
+    "test:nextjs": "node scripts/test-nextjs.mjs",
     "size": "node scripts/build.mjs --size"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^19.2.0",
     "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "5.9.3"
   }
 }

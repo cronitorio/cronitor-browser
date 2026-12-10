@@ -6,17 +6,82 @@ interface NavigatorUAData {
   platform?: string;
 }
 
-export function collectRequestInfo(): RequestInfo | undefined {
+// The names whose query values are filtered also with `sendDefaultPii: true`.
+const SENSITIVE_NAME_RE =
+  /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key|jwt|bearer|sso|saml|credentials|sid|identity)/i;
+
+/** What a query value that is not sent becomes. */
+export const FILTERED = '[Filtered]';
+
+function isSensitiveName(name: string): boolean {
+  if (SENSITIVE_NAME_RE.test(name)) return true;
+  try {
+    return SENSITIVE_NAME_RE.test(decodeURIComponent(name.replace(/\+/g, ' ')));
+  } catch {
+    // A malformed escape: the name as written was tested.
+    return false;
+  }
+}
+
+/**
+ * Filters a query string (the part after `?`, without the fragment). Each
+ * `name=value` pair keeps its name. Without `sendDefaultPii` every value
+ * becomes `[Filtered]`; with it, only the values of sensitive names do. A
+ * parameter without `=` and an empty pair stay as they are. Only `&`
+ * separates pairs: a `;` is part of the value.
+ */
+export function filterQueryString(query: string, sendDefaultPii = false): string {
+  if (!query) return query;
+  return query
+    .split('&')
+    .map((pair) => {
+      const eq = pair.indexOf('=');
+      if (eq < 0) return pair;
+      const name = pair.slice(0, eq);
+      return !sendDefaultPii || isSensitiveName(name) ? `${name}=${FILTERED}` : pair;
+    })
+    .join('&');
+}
+
+/**
+ * Filters the fragment of a URL (the part after `#`). A fragment can hold a
+ * query (hash routing: `#/orders?page=2`) or name=value pairs (the answer of
+ * an OAuth sign-in: `#access_token=...`). Both go through filterQueryString.
+ * A fragment without `?` and `=` (an anchor, a hash route) stays as it is.
+ */
+function filterFragment(fragment: string, sendDefaultPii: boolean): string {
+  const q = fragment.indexOf('?');
+  if (q >= 0) return fragment.slice(0, q + 1) + filterQueryString(fragment.slice(q + 1), sendDefaultPii);
+  return fragment.indexOf('=') >= 0 ? filterQueryString(fragment, sendDefaultPii) : fragment;
+}
+
+/**
+ * Filters the query and the fragment of a URL (absolute or relative) with
+ * filterQueryString. The path stays as it is. Every place that sends a URL of
+ * the page or of a request uses this function.
+ */
+export function filterUrlQuery(rawUrl: string, sendDefaultPii = false): string {
+  if (!rawUrl) return rawUrl;
+  const hash = rawUrl.indexOf('#');
+  const beforeHash = hash < 0 ? rawUrl : rawUrl.slice(0, hash);
+  const q = beforeHash.indexOf('?');
+  const head = q < 0 ? beforeHash : beforeHash.slice(0, q + 1) + filterQueryString(beforeHash.slice(q + 1), sendDefaultPii);
+  return hash < 0 ? head : `${head}#${filterFragment(rawUrl.slice(hash + 1), sendDefaultPii)}`;
+}
+
+/** The request of a browser event: the page URL and the headers the page can tell. */
+export function collectRequestInfo(sendDefaultPii = false): RequestInfo | undefined {
   const req: RequestInfo = {};
   if (typeof location !== 'undefined' && typeof location.href === 'string') {
-    req.url = location.href;
+    req.url = filterUrlQuery(location.href, sendDefaultPii);
   }
   const headers: Record<string, string> = {};
   if (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && navigator.userAgent) {
     headers['User-Agent'] = navigator.userAgent;
   }
   if (typeof document !== 'undefined' && typeof document.referrer === 'string' && document.referrer) {
-    headers['Referer'] = document.referrer;
+    // The page before this one can carry a reset token or a session in its query string.
+    headers['Referer'] = filterUrlQuery(document.referrer, sendDefaultPii);
   }
   if (Object.keys(headers).length > 0) {
     req.headers = headers;

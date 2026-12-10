@@ -3,6 +3,44 @@ import assert from 'node:assert/strict';
 import { parseStack } from '../src/stack';
 
 describe('parseStack', () => {
+  it('parses a React component stack, outermost component first', () => {
+    const stack = [
+      '',
+      '    at Bomb (https://app.example.com/static/app.js:90:19)',
+      '    at section',
+      '    at Cart (https://app.example.com/static/app.js:62:3)',
+      '    at ErrorBoundary (https://app.example.com/static/app.js:30:7)',
+    ].join('\n');
+
+    const frames = parseStack(stack, { componentStack: true });
+    assert.deepEqual(frames.map((f) => f.function), ['ErrorBoundary', 'Cart', 'section', 'Bomb']);
+    assert.deepEqual(frames[3], {
+      filename: 'https://app.example.com/static/app.js',
+      function: 'Bomb',
+      in_app: true,
+      lineno: 90,
+      colno: 19,
+    });
+    assert.deepEqual(frames[2], { filename: '<anonymous>', function: 'section', in_app: true });
+  });
+
+  it('parses the React 16 component stack format ("in Component")', () => {
+    const stack = [
+      '',
+      '    in Bomb (at Cart.js:12)',
+      '    in section (created by Cart)',
+      '    in Cart',
+      '    in ErrorBoundary',
+    ].join('\n');
+
+    const frames = parseStack(stack, { componentStack: true });
+    assert.deepEqual(frames.map((f) => f.function), ['ErrorBoundary', 'Cart', 'section', 'Bomb']);
+    assert.deepEqual(frames[3], { filename: 'Cart.js', function: 'Bomb', in_app: true, lineno: 12 });
+    assert.deepEqual(frames[2], { filename: '<anonymous>', function: 'section', in_app: true });
+    // Only in a component stack: an error message line that starts with "in" is not a frame.
+    assert.deepEqual(parseStack('Error: failed\n    in Bomb'), []);
+  });
+
   it('parses Chromium/V8 stack frames including async, new, eval, and native frames', () => {
     const stack = [
       "TypeError: Cannot read properties of null (reading 'amount')",

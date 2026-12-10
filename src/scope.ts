@@ -32,12 +32,14 @@ export class Scope {
   }
 
   public setTag(key: string, value: string): void {
-    this.tags[key] = String(value);
+    // A tag without a value is removed. It is not stored as the text "undefined".
+    if (value === undefined || value === null) delete this.tags[key];
+    else this.tags[key] = String(value);
   }
 
   public setTags(tags: Record<string, string>): void {
     for (const key of Object.keys(tags)) {
-      this.tags[key] = String(tags[key]);
+      this.setTag(key, tags[key]);
     }
   }
 

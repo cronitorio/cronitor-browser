@@ -1,14 +1,19 @@
 import type { Breadcrumb, BreadcrumbHint, EventHint, SeverityLevel } from './types.js';
 import { jsonSafe, nowSeconds, safeString } from './serialize.js';
 import { parseStack } from './stack.js';
+import { filterUrlQuery } from './context.js';
 
 export interface BreadcrumbHooks {
   addBreadcrumb: (crumb: Breadcrumb, hint?: BreadcrumbHint) => void;
   captureException: (err: unknown, hint?: EventHint) => string | null;
   captureMessage: (msg: string, level?: SeverityLevel, hint?: EventHint) => string | null;
   isIngestUrl: (url: string) => boolean;
+  /** True while a hook of the application runs. Its console lines and requests are not recorded. */
+  inHook: () => boolean;
   captureConsoleErrors: boolean;
   httpClientErrors: boolean;
+  /** Keep query values in the URLs of breadcrumbs (sensitive names are filtered either way). */
+  sendDefaultPii: boolean;
   nativeAddEventListener?: typeof EventTarget.prototype.addEventListener;
   nativeRemoveEventListener?: typeof EventTarget.prototype.removeEventListener;
 }
@@ -105,6 +110,8 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
   nativeConsoleWarn: (...args: unknown[]) => void;
 } {
   const cleanups: Array<() => void> = [];
+  // Every URL that a breadcrumb or an HTTP client event records goes through this.
+  const safeUrl = (rawUrl: string): string => filterUrlQuery(rawUrl, hooks.sendDefaultPii);
   const addListener =
     hooks.nativeAddEventListener ||
     (typeof EventTarget !== 'undefined' ? EventTarget.prototype.addEventListener : undefined);
@@ -163,6 +170,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       if (typeof orig !== 'function') continue;
       const wrapped = {
         __cronitor_console__(...args: unknown[]) {
+          if (hooks.inHook()) return orig.apply(console, args);
           try {
             const safeArgs = jsonSafe(args, 4, 30) as unknown[];
             const msg = args
@@ -231,7 +239,8 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
           // ignore
         }
 
-        if (rawUrl && hooks.isIngestUrl(rawUrl)) {
+        // A request made by a hook is decided here: its answer comes after the hook returned.
+        if ((rawUrl && hooks.isIngestUrl(rawUrl)) || hooks.inHook()) {
           return origFetch.call(globalThis, input, init);
         }
 
@@ -244,7 +253,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
               const crumb: Breadcrumb = {
                 type: 'http',
                 category: 'fetch',
-                data: { method, url: rawUrl, status_code: status },
+                data: { method, url: safeUrl(rawUrl), status_code: status },
               };
               if (status >= 500) crumb.level = 'error';
               else if (status >= 400) crumb.level = 'warning';
@@ -262,7 +271,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   mechanism: { type: 'auto.http.client.fetch', handled: false },
                   request: {
                     method,
-                    url: resolveFullUrl(rawUrl),
+                    url: safeUrl(resolveFullUrl(rawUrl)),
                     headers:
                       typeof navigator !== 'undefined' && navigator.userAgent
                         ? { 'User-Agent': navigator.userAgent }
@@ -291,7 +300,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   type: 'http',
                   category: 'fetch',
                   level: 'error',
-                  data: { method, url: rawUrl },
+                  data: { method, url: safeUrl(rawUrl) },
                 },
                 { input: [input, init] },
               );
@@ -344,7 +353,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       __cronitor_xhr_send__(this: XMLHttpRequest, ...args: unknown[]) {
         const xhr = this;
         const meta = xhrMeta.get(xhr);
-        if (meta && !hooks.isIngestUrl(meta.url) && addListener) {
+        if (meta && !hooks.isIngestUrl(meta.url) && !hooks.inHook() && addListener) {
           const callStack = hooks.httpClientErrors ? new Error().stack : undefined;
           let recorded = false;
           const onReady = () => {
@@ -355,7 +364,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
               const crumb: Breadcrumb = {
                 type: 'http',
                 category: 'xhr',
-                data: { method: meta.method, url: meta.url, status_code: status },
+                data: { method: meta.method, url: safeUrl(meta.url), status_code: status },
               };
               if (status >= 500 || status === 0) crumb.level = 'error';
               else if (status >= 400) crumb.level = 'warning';
@@ -370,7 +379,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   mechanism: { type: 'auto.http.client.xhr', handled: false },
                   request: {
                     method: meta.method,
-                    url: resolveFullUrl(meta.url),
+                    url: safeUrl(resolveFullUrl(meta.url)),
                     headers:
                       typeof navigator !== 'undefined' && navigator.userAgent
                         ? { 'User-Agent': navigator.userAgent }
@@ -403,6 +412,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
   }
 
   // 5. Navigation breadcrumbs (pushState, replaceState, popstate, hashchange)
+  // Compared as they are, sent filtered: a change of a query value alone is a navigation.
   let lastHref = currentHrefPath();
   const recordNav = () => {
     const to = currentHrefPath();
@@ -412,7 +422,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
     lastHref = to;
     hooks.addBreadcrumb({
       category: 'navigation',
-      data: { from, to },
+      data: { from: safeUrl(from), to: safeUrl(to) },
       timestamp: nowSeconds(),
     });
   };

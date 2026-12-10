@@ -221,7 +221,8 @@ export function buildExceptionValues(
       MAX_TYPE_LEN,
     );
     const val = truncate(safeString(link.message || ''), MAX_VALUE_LEN);
-    const frames = parseStack(link.stack);
+    // The stack of a V8 error starts with its name and message. They are not frames.
+    const frames = parseStack(link.stack, { name: link.name, message: link.message });
     const isPrimary = node.id === 0;
 
     const mech: Mechanism = isPrimary
@@ -251,16 +252,22 @@ export function buildExceptionValues(
   return values;
 }
 
+/** How long an async `beforeSend` may take, the same as one request to the ingest host. */
+const HOOK_TIMEOUT_MS = 30_000;
+
 export class CronitorClient {
   public readonly options: CronitorBrowserOptions;
   public readonly enabled: boolean;
   public readonly credentials: ResolvedCredentials | null;
   public readonly scope = new Scope();
-  private activeScope: Scope | null = null;
+  /** The scopes of the `withScope` callbacks that are running, the innermost last. */
+  private scopeStack: Scope[] = [];
   private transport: BrowserTransport | null = null;
   private lastEvent: CronitorEvent | null = null;
   private _lastEventId: string | null = null;
   private isCapturing = false;
+  /** True while `beforeBreadcrumb` or `beforeSend` runs: what a hook does is not recorded. */
+  private inHook = false;
   private closed = false;
   private pendingTasks = new Set<Promise<void>>();
   private teardowns: Array<() => void> = [];
@@ -268,12 +275,16 @@ export class CronitorClient {
   private extraContextProviders: Array<() => Record<string, Record<string, unknown>>> = [];
   private nativeWarn: (...args: unknown[]) => void;
   private nativeSetTimeout: typeof setTimeout;
+  private hookTimeoutMs: number;
+  /** The share of events that is sent: `options.sampleRate` when it is valid, otherwise all. */
+  private sampleRate = 1;
 
   constructor(
     options: CronitorBrowserOptions,
-    config: { installBrowserHooks?: boolean; sdkName?: string } = {},
+    config: { installBrowserHooks?: boolean; sdkName?: string; hookTimeoutMs?: number } = {},
   ) {
     this.options = options;
+    this.hookTimeoutMs = config.hookTimeoutMs || HOOK_TIMEOUT_MS;
     this.nativeWarn =
       typeof console !== 'undefined' && typeof console.warn === 'function'
         ? console.warn.bind(console)
@@ -284,6 +295,19 @@ export class CronitorClient {
       this.enabled = false;
       this.credentials = null;
       return;
+    }
+
+    // The value often comes from an environment variable, so a string that holds a number counts.
+    const rawRate: unknown = options.sampleRate;
+    if (rawRate !== undefined && rawRate !== null) {
+      const rate = typeof rawRate === 'string' && rawRate.trim() ? Number(rawRate) : rawRate;
+      if (typeof rate === 'number' && rate >= 0 && rate <= 1) {
+        this.sampleRate = rate;
+      } else {
+        this.nativeWarn(
+          `[cronitor-browser] sampleRate must be a number between 0 and 1, not ${safeString(rawRate)}. Every event is sent.`,
+        );
+      }
     }
 
     const sdkName = config.sdkName || SDK_NAME;
@@ -321,7 +345,8 @@ export class CronitorClient {
         captureException: (err, hint) => this.captureException(err, hint),
         wasCaptured,
         markCaptured,
-        onPageHide: () => this.transport?.flushBeacon(),
+        onPageHide: () => this.transport?.pageHide(),
+        onPageShow: () => this.transport?.pageShow(),
       });
       this.teardowns.push(handlerHandle.teardown);
       this.integrations.push('GlobalHandlers', 'BrowserApiErrors');
@@ -331,8 +356,10 @@ export class CronitorClient {
         captureException: (err, hint) => this.captureException(err, hint),
         captureMessage: (msg, level, hint) => this.captureMessage(msg, level, hint),
         isIngestUrl: (url) => this._isOwnIngestUrl(url),
+        inHook: () => this.inHook,
         captureConsoleErrors: Boolean(options.captureConsoleErrors),
         httpClientErrors: Boolean(options.httpClientErrors),
+        sendDefaultPii: options.sendDefaultPii === true,
         nativeAddEventListener: handlerHandle.nativeAddEventListener,
         nativeRemoveEventListener: handlerHandle.nativeRemoveEventListener,
       });
@@ -362,23 +389,35 @@ export class CronitorClient {
     );
   }
 
-  private currentScope(): Scope {
-    return this.activeScope || this.scope;
+  /** The scope that setters and captures act on: the one of the innermost `withScope` callback. */
+  public currentScope(): Scope {
+    return this.scopeStack[this.scopeStack.length - 1] || this.scope;
   }
 
   public withScope<T>(callback: (scope: Scope) => T): T {
-    const parent = this.currentScope();
-    const forked = parent.clone();
-    this.activeScope = forked;
+    const depth = this.scopeStack.length;
+    const forked = this.currentScope().clone();
+    this.scopeStack.push(forked);
     try {
       return callback(forked);
     } finally {
-      this.activeScope = parent === this.scope ? null : parent;
+      this.scopeStack.length = depth;
+    }
+  }
+
+  /** Runs a hook of the application. A breadcrumb the hook causes would call the hook again. */
+  private _callHook<T>(hook: () => T): T {
+    const outer = this.inHook;
+    this.inHook = true;
+    try {
+      return hook();
+    } finally {
+      this.inHook = outer;
     }
   }
 
   public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
-    if (!this.enabled || this.closed) return;
+    if (!this.enabled || this.closed || this.inHook) return;
     const rawMax = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : MAX_BREADCRUMBS;
     const maxBreadcrumbs = Math.min(rawMax, MAX_BREADCRUMBS);
     if (maxBreadcrumbs <= 0) return;
@@ -387,16 +426,20 @@ export class CronitorClient {
       ...crumb,
       timestamp: crumb.timestamp ?? nowSeconds(),
     };
-    if (typeof this.options.beforeBreadcrumb === 'function') {
+    const beforeBreadcrumb = this.options.beforeBreadcrumb;
+    if (typeof beforeBreadcrumb === 'function') {
       try {
-        finalCrumb = this.options.beforeBreadcrumb(finalCrumb, hint);
+        const given = finalCrumb;
+        finalCrumb = this._callHook(() => beforeBreadcrumb(given, hint));
       } catch {
         // drop if hook throws
         return;
       }
     }
     if (!finalCrumb) return;
-    this.currentScope().addBreadcrumb(finalCrumb, maxBreadcrumbs);
+    // A breadcrumb says what happened on the page. It is kept after a `withScope` callback
+    // returned, so it goes to the base scope as well as to the scopes of running callbacks.
+    for (const scope of [this.scope, ...this.scopeStack]) scope.addBreadcrumb(finalCrumb, maxBreadcrumbs);
   }
 
   public lastEventId(): string | null {
@@ -412,9 +455,15 @@ export class CronitorClient {
         hint?.level || hint?.captureContext?.level || 'error',
         hint,
       );
-      event.exception = {
-        values: buildExceptionValues(error, mechanism, hint?.componentStack),
-      };
+      const values = buildExceptionValues(error, mechanism, hint?.componentStack);
+      // A thrown value without a stack of its own takes the frames of the synthetic exception.
+      const primary = values[values.length - 1];
+      const synthetic = hint?.syntheticException;
+      if (!primary.stacktrace && synthetic && typeof synthetic.stack === 'string') {
+        const frames = parseStack(synthetic.stack, { name: synthetic.name, message: synthetic.message });
+        if (frames.length > 0) primary.stacktrace = { frames };
+      }
+      event.exception = { values };
       // If httpClientErrors attaches a message, mirror it on event.message.
       if (mechanism.type.startsWith('auto.http.client.') && isErrorLike(error) && error.message) {
         event.message = error.message;
@@ -508,7 +557,7 @@ export class CronitorClient {
     if (this.options.release) event.release = this.options.release;
     if (hint?.logger) event.logger = hint.logger;
 
-    const req = hint?.request || collectRequestInfo();
+    const req = hint?.request || collectRequestInfo(this.options.sendDefaultPii === true);
     if (req) event.request = req;
 
     if (scope.transaction) event.transaction = scope.transaction;
@@ -526,8 +575,8 @@ export class CronitorClient {
   }
 
   private _processAndSend(event: CronitorEvent, hint: EventHint): string | null {
-    const sampleRate = this.options.sampleRate;
-    if (typeof sampleRate === 'number' && sampleRate < 1) {
+    const sampleRate = this.sampleRate;
+    if (sampleRate < 1) {
       if (sampleRate <= 0 || Math.random() >= sampleRate) {
         if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by sampleRate.');
         return null;
@@ -544,10 +593,12 @@ export class CronitorClient {
       return null;
     }
 
-    if (typeof this.options.beforeSend === 'function') {
+    const beforeSend = this.options.beforeSend;
+    if (typeof beforeSend === 'function') {
       let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
       try {
-        modified = this.options.beforeSend(event, hint);
+        const given = event;
+        modified = this._callHook(() => beforeSend(given, hint));
       } catch (err) {
         if (this.options.debug) this.nativeWarn('[cronitor-browser] beforeSend threw:', err);
         return null;
@@ -555,7 +606,7 @@ export class CronitorClient {
 
       if (modified && typeof (modified as Promise<CronitorEvent | null>).then === 'function') {
         this._lastEventId = event.event_id;
-        const pending = (modified as Promise<CronitorEvent | null>)
+        const pending = this._withDeadline(modified as Promise<CronitorEvent | null>)
           .then((resolved) => {
             if (!resolved) return;
             this.lastEvent = resolved;
@@ -589,6 +640,23 @@ export class CronitorClient {
       this.pendingTasks.add(tracked);
     }
     return event.event_id;
+  }
+
+  /**
+   * An async `beforeSend` that never settles would keep `flush()` and `close()` waiting for
+   * ever. After the deadline its event is dropped.
+   */
+  private _withDeadline<T>(hook: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = this.nativeSetTimeout(
+        () => reject(new Error(`beforeSend did not settle within ${this.hookTimeoutMs} ms; event dropped`)),
+        this.hookTimeoutMs,
+      );
+      // In Node.js a hook that is still pending must not keep the process alive.
+      (timer as { unref?: () => void }).unref?.();
+      const done = () => clearTimeout(timer);
+      hook.then(resolve, reject).then(done, done);
+    });
   }
 
   public async flush(timeoutMs?: number): Promise<boolean> {

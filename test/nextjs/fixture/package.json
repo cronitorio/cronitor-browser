@@ -1,0 +1,15 @@
+{
+  "name": "cronitor-browser-nextjs-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Real Next.js application used by scripts/test-nextjs.mjs. The runner copies it to a scratch directory and adds next, react and the packed cronitor-browser tarball.",
+  "scripts": {
+    "build": "next build",
+    "start": "next start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "playwright": "1.63.0",
+    "typescript": "5.9.3"
+  }
+}
