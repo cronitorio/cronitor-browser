@@ -53,6 +53,7 @@ test('uncaught Error: one unhandled event with the stack of the throw', async (t
   assertNoSdkFrames(event);
 
   // The SDK observes the error; the browser still reports it as uncaught.
+  await ctx.waitForPageErrors(1);
   assert.equal(ctx.pageErrors.length, 1);
   assert.equal(ctx.pageErrors[0].message, 'uncaught boom');
 });
@@ -203,6 +204,7 @@ test('unhandled rejection with an Error', async (t) => {
   assert.equal(topFrame(events[0]).filename, `${ctx.site.url}/app.js`);
   assert.match(topFrame(events[0]).function, /makeError$/);
   assertNoSdkFrames(events[0]);
+  await ctx.waitForPageErrors(1);
   assert.equal(ctx.pageErrors.length, 1, 'the browser still reports the rejection');
 });
 
@@ -311,6 +313,7 @@ for (const [api, schedule, callbackName, argumentsExtra] of [
     if (argumentsExtra) assert.deepEqual(events[0].extra.arguments, argumentsExtra);
     else assert.equal(typeof events[0].extra.arguments[0], 'number', 'the frame timestamp');
 
+    await ctx.waitForPageErrors(1);
     assert.equal(ctx.pageErrors.length, 1, 'the error is rethrown to the browser');
   });
 }
@@ -345,6 +348,7 @@ test('error in an event listener: one event that names the event and the handler
       currentTarget: '[object HTMLButtonElement]',
     },
   ]);
+  await ctx.waitForPageErrors(1);
   assert.equal(ctx.pageErrors.length, 1);
 });
 
@@ -428,7 +432,7 @@ test('an error passed to captureException and then thrown is reported once', asy
     ctx.page,
     `try { app.throwError('reported by hand') } catch (e) { Cronitor.captureException(e); throw e; }`,
   );
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   const events = await ctx.settle();
 
   assert.equal(events.length, 1);
@@ -446,7 +450,7 @@ test('the same error object rejected and thrown again is reported once', async (
      app.scheduleTimeout(() => { throw shared; });`,
   );
   await ctx.sink.waitForEvents(1);
-  await ctx.page.waitForFunction(() => true);
+  await ctx.waitForPageErrors(2); // the rejection and the rethrow
   const events = await ctx.settle();
 
   assert.equal(events.length, 1);
@@ -499,13 +503,12 @@ test('"Script error." from a cross-origin script is ignored by default', async (
   const ctx = await suite.open(t);
   await ctx.init();
 
-  const seen = ctx.page.waitForEvent('pageerror');
   await ctx.page.evaluate((src) => {
     const script = document.createElement('script');
     script.src = src;
     document.head.appendChild(script);
   }, `${other.url}/third-party.js`);
-  await seen;
+  await ctx.waitForPageErrors(1);
 
   assert.deepEqual(await ctx.settle(), []);
 });

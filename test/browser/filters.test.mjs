@@ -92,12 +92,13 @@ test('beforeSend returning null, or throwing, drops the event', async (t) => {
     [INGEST_KEY, ctx.sink.url],
   );
   await runInlineScript(ctx.page, `app.throwError('drop this uncaught error')`);
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   const events = await ctx.settle();
 
   assert.deepEqual(events.map((e) => e.message), ['keep me']);
   assert.deepEqual(result.dropped, [null, null, null]);
   assert.equal(result.lastEventId, result.kept, 'a dropped event does not become the last event');
+  await ctx.waitForPageErrors(1);
   assert.equal(ctx.pageErrors.length, 1, 'only the uncaught application error, not the hook failure');
 });
 
@@ -156,7 +157,7 @@ test('ignoreErrors drops matching events: substring, RegExp, and "Type: value"',
     [INGEST_KEY, ctx.sink.url],
   );
   await runInlineScript(ctx.page, `app.throwError('Network request failed while uncaught')`);
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   const events = await ctx.settle();
 
   assert.deepEqual(events.map(textOf).sort(), ['a real message', 'a real problem']);
@@ -168,7 +169,7 @@ test('the default ignore list drops known browser noise unless it is turned off'
   await ctx.init();
 
   await runInlineScript(ctx.page, `throw new Error(${JSON.stringify(noise)})`);
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   assert.deepEqual(await ctx.settle(), []);
 
   await ctx.init({ ignoreErrorsDefaults: false });
@@ -188,7 +189,7 @@ test('denyUrls drops events whose throwing frame matches', async (t) => {
     [INGEST_KEY, ctx.sink.url],
   );
   await runInlineScript(ctx.page, `app.throwError('thrown in app.js')`);
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   await ctx.page.evaluate(() => {
     const script = document.createElement('script');
     script.src = '/throw-null.js'; // its only frame is /throw-null.js
@@ -214,7 +215,7 @@ test('allowUrls keeps only events whose throwing frame matches; events without f
     script.src = '/throw-null.js'; // its only frame is /throw-null.js
     document.head.appendChild(script);
   });
-  await ctx.page.waitForEvent('pageerror');
+  await ctx.waitForPageErrors(1);
   await runInlineScript(ctx.page, `app.throwError('thrown in app.js')`);
   await ctx.sink.waitForEvents(1);
   await ctx.page.evaluate(() => window.Cronitor.captureMessage('no frames at all'));
@@ -268,6 +269,7 @@ test('an error thrown again and again by a timer is sent once', async (t) => {
   );
   const events = await ctx.settle();
 
+  await ctx.waitForPageErrors(4);
   assert.equal(ctx.pageErrors.length, 4);
   assert.equal(events.length, 1);
 });

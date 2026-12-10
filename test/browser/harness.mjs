@@ -269,7 +269,11 @@ export function useBrowser({ mounts, routes } = {}) {
       if (/^(?:https?|wss?):/.test(url) && new URL(url).hostname !== '127.0.0.1') external.push(url);
     });
     const pageErrors = [];
-    page.on('pageerror', (error) => pageErrors.push(error));
+    const pageErrorWaiters = [];
+    page.on('pageerror', (error) => {
+      pageErrors.push(error);
+      for (const waiter of pageErrorWaiters.splice(0)) waiter();
+    });
     const consoleMessages = [];
     page.on('console', (message) => consoleMessages.push({ type: message.type(), text: message.text() }));
 
@@ -293,6 +297,22 @@ export function useBrowser({ mounts, routes } = {}) {
       init: (options = {}) => initSdk(page, sink, options),
       /** Waits until everything the SDK has in flight was answered by the sink. */
       flush: () => flushSdk(page),
+      /** Resolves once the browser reported `count` uncaught errors or rejections. */
+      async waitForPageErrors(count) {
+        const deadline = Date.now() + WAIT_MS;
+        while (pageErrors.length < count) {
+          const left = deadline - Date.now();
+          assert.ok(left > 0, `expected ${count} page error(s), got ${pageErrors.length}`);
+          let timer;
+          await Promise.race([
+            new Promise((resolve) => pageErrorWaiters.push(resolve)),
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, left);
+            }),
+          ]);
+          clearTimeout(timer);
+        }
+      },
       /** See `settle()`. */
       settle: () => settle(ctx),
     };
