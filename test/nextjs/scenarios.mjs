@@ -954,48 +954,70 @@ const browserScenarios = [
   },
   {
     id: 'rsc-throw-in-browser',
-    title: 'server component error in a browser: the server hook and app/error.tsx each report it',
-    requires: ['onRequestError'],
+    title: 'server component error in a browser with app/error.tsx: one event',
     async run(ctx) {
       const { t, sink, sid } = ctx;
-      // One error, two events today. The server reports the real error. The
-      // browser gets a redacted copy from Next.js (production builds hide the
-      // message), shows app/error.tsx, and the README's error.js reports that
-      // copy as a second, handled event.
-      t.expectedEvents = 2;
+      // The browser gets a copy of the error from Next.js (with a `digest`;
+      // production builds replace the message), shows app/error.tsx, and the
+      // README's error.js passes that copy to captureException.
+      t.expectedEvents = 1;
       await withPage(
         ctx,
         '/rsc/node/throw',
         async (page, response) => {
           t.equal(response.status(), 500, 'response status');
           await page.waitForSelector('#app-error');
-          const records = await sink.waitFor(sid, 2);
-          const server = records.find((r) => r.event.platform === 'node');
-          const client = records.find((r) => r.event.platform === 'javascript');
-          if (!t.ok(server && client, `expected one event from the server and one from the browser, got platforms ${JSON.stringify(records.map((r) => r.event.platform))}`)) return;
-          checkRequestError(t, ctx, server, {
-            hookRuntime: 'node',
-            message: 'server component boom',
-            path: '/rsc/node/throw',
-            fromBrowser: true,
-            routerKind: 'App Router',
-            routePath: '/rsc/node/throw',
-            routeType: 'render',
-          });
-          checkBrowserEvent(t, ctx, client, '/rsc/node/throw');
-          const exc = primaryException(client.event);
-          t.equal(exc?.type, 'Error', 'browser event: exception type');
-          // The redacted message, spelled out (Next.js 15) or as React's
-          // minified error 441 (Next.js 16).
-          t.match(
-            exc?.value,
-            /^(An error occurred in the Server Components render\.|Minified React error #441;)/,
-            'browser event: exception value',
-          );
-          t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'browser event: mechanism');
+          const [record] = await sink.waitFor(sid);
+          if (ctx.features.onRequestError) {
+            // The server has reported the real error: the browser entry does
+            // not send the copy.
+            checkRequestError(t, ctx, record, {
+              hookRuntime: 'node',
+              message: 'server component boom',
+              path: '/rsc/node/throw',
+              fromBrowser: true,
+              routerKind: 'App Router',
+              routePath: '/rsc/node/throw',
+              routeType: 'render',
+            });
+            return;
+          }
+          // Next.js 14 has no `onRequestError`: the copy is the only report.
+          checkBrowserEvent(t, ctx, record, '/rsc/node/throw');
+          const exc = primaryException(record.event);
+          t.equal(exc?.type, 'Error', 'exception type');
+          t.match(exc?.value, /^An error occurred in the Server Components render\./, 'exception value');
+          t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
         },
         { waitForHydration: false },
       );
+    },
+  },
+  {
+    id: 'server-action-unhandled-in-browser',
+    title: 'server action throws and the page does not catch the rejection: one event',
+    requires: ['onRequestError'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      // The rejected action call reaches `unhandledrejection` in the browser
+      // with the same kind of copy. Only the server's event is sent.
+      t.expectedEvents = 1;
+      await withPage(ctx, '/actions/unhandled', async (page) => {
+        const rejected = page.waitForEvent('pageerror');
+        await page.click('#trigger');
+        await rejected;
+        const [record] = await sink.waitFor(sid);
+        checkRequestError(t, ctx, record, {
+          hookRuntime: 'node',
+          method: 'POST',
+          message: 'server action boom',
+          path: '/actions/unhandled',
+          fromBrowser: true,
+          routerKind: 'App Router',
+          routePath: '/actions/unhandled',
+          routeType: 'action',
+        });
+      });
     },
   },
 ];

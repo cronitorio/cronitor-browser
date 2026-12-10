@@ -25,8 +25,39 @@ function currentRoute(): string {
   return `${location.pathname || ''}${location.search || ''}${location.hash || ''}`;
 }
 
+/**
+ * True for the copy of a server error that Next.js hands to the browser. When
+ * a Server Component or a Server Action throws, the browser gets an error with
+ * a `digest` and, in a production build, a placeholder message and no stack.
+ * `app/error.js`, an error boundary or an unhandled rejection would report
+ * that copy next to the real error, which the server reports through
+ * `onRequestError`; all the copies would also land in one group.
+ */
+function isServerErrorCopy(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && typeof (error as { digest?: unknown }).digest === 'string';
+}
+
+/**
+ * Next.js 15 and later call `onRequestError` on the server. Next.js 14 has no
+ * such hook: there the copy in the browser is the only report of the error.
+ * The browser runtime of Next.js publishes its version as `window.next.version`.
+ */
+function serverReportsRequestErrors(): boolean {
+  const version = (globalThis as { next?: { version?: unknown } }).next?.version;
+  if (typeof version !== 'string') return true;
+  const major = parseInt(version, 10);
+  return !(major < 15);
+}
+
 export function init(options: CronitorBrowserOptions = {}): CronitorClient {
-  const client = reactInit(options);
+  const userBeforeSend = options.beforeSend;
+  const client = reactInit({
+    ...options,
+    beforeSend(event, hint) {
+      if (isServerErrorCopy(hint?.originalException) && serverReportsRequestErrors()) return null;
+      return typeof userBeforeSend === 'function' ? userBeforeSend(event, hint) : event;
+    },
+  });
   client.addIntegrationName('Nextjs');
   client.scope.setTag('runtime', 'browser');
   if (typeof location !== 'undefined') {
