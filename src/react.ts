@@ -180,7 +180,8 @@ export function reactErrorHandler(
   };
 }
 
-export function withErrorBoundary<P extends Record<string, unknown>>(
+// `object`, not `Record<string, unknown>`: props declared with an interface have no index signature.
+export function withErrorBoundary<P extends object>(
   WrappedComponent: React.ComponentType<P>,
   errorBoundaryProps: ErrorBoundaryProps = {},
 ): React.FC<P> {

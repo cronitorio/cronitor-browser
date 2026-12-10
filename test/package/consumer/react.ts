@@ -26,11 +26,17 @@ const props: ErrorBoundaryProps = {
 export const tree = React.createElement(ErrorBoundary, props, React.createElement('main'));
 export const withElementFallback = React.createElement(ErrorBoundary, { fallback: React.createElement('p') });
 
+// Props declared the two usual ways: a type alias and an interface.
 type AliasProps = { label: string };
+interface InterfaceProps {
+  label: string;
+}
 const FromAlias = (aliasProps: AliasProps) => React.createElement('p', null, aliasProps.label);
+const FromInterface = (interfaceProps: InterfaceProps) => React.createElement('p', null, interfaceProps.label);
 
 export const WrappedAlias = withErrorBoundary(FromAlias, { fallback: null });
-export const rendered = React.createElement(WrappedAlias, { label: 'typed' });
+export const WrappedInterface = withErrorBoundary(FromInterface, { fallback: null });
+export const rendered = React.createElement(WrappedInterface, { label: 'typed' });
 
 export const onCaughtError = reactErrorHandler((error, errorInfo, eventId) => {
   const stack: string | undefined = errorInfo.componentStack;
