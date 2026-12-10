@@ -100,7 +100,8 @@ export function installHandlers(hooks: HandlerHooks): {
     return false;
   }
 
-  function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism): T {
+  /** Wraps a callback. Without a mechanism its error is not reported from here. */
+  function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism | null): T {
     if (typeof fn !== 'function' || wrappedFlag.has(fn)) return fn;
     const wrapped = {
       __cronitor_wrap__(this: unknown, ...args: unknown[]) {
@@ -111,7 +112,7 @@ export function installHandlers(hooks: HandlerHooks): {
           // here would hide it from the handlers of a later init().
           if (!installed) throw err;
           ignoreNextOnError(err);
-          if (!hooks.wasCaptured(err)) {
+          if (mechanism && !hooks.wasCaptured(err)) {
             hooks.markCaptured(err);
             hooks.captureException(err, {
               mechanism,
@@ -293,11 +294,21 @@ export function installHandlers(hooks: HandlerHooks): {
         let wrapped = wrappedListeners.get(listener);
         let set = etState.allWrappers.get(listener);
         if (!wrapped) {
-          wrapped = wrapCallback(listener, {
-            type: 'auto.browser.browserapierrors.addEventListener',
-            handled: false,
-            data: { event: type, handler: listener.name || '<anonymous>' },
-          });
+          // The development builds of React 16 to 18 call render functions and event
+          // handlers inside a listener for an event of their own, so that a debugger can
+          // pause on the error. React then gives the error to an error boundary or throws
+          // it again, and it is reported from there: not here, and not from the `error`
+          // event that the browser fires for this listener.
+          wrapped = wrapCallback(
+            listener,
+            type === 'react-invokeguardedcallback'
+              ? null
+              : {
+                  type: 'auto.browser.browserapierrors.addEventListener',
+                  handled: false,
+                  data: { event: type, handler: listener.name || '<anonymous>' },
+                },
+          );
           wrappedListeners.set(listener, wrapped);
           if (!set) {
             set = new Set<Function>();

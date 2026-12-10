@@ -184,6 +184,44 @@ test('a listener that is added again is called once: before and after init(), an
   assert.deepEqual(callsAfterRemoval, []);
 });
 
+// The development builds of React 16 to 18 run render functions inside a listener for an event
+// of their own. React takes the error from there and gives it to an error boundary, or throws it
+// again. `test:react` shows the result with those versions; this is the rule on its own.
+test('an error in the listener React uses in development is reported by who gets it from React, once', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const seenByReact = await ctx.page.evaluate(() => {
+    window.renderError = new Error('render failed in a development build');
+    const node = document.createElement('react');
+    const event = document.createEvent('Event');
+    let seen = null;
+    const onWindowError = (errorEvent) => {
+      seen = errorEvent.error;
+    };
+    const callCallback = () => {
+      throw window.renderError;
+    };
+    window.addEventListener('error', onWindowError);
+    node.addEventListener('react-invokeguardedcallback', callCallback, false);
+    event.initEvent('react-invokeguardedcallback', false, false);
+    node.dispatchEvent(event);
+    node.removeEventListener('react-invokeguardedcallback', callCallback, false);
+    window.removeEventListener('error', onWindowError);
+    return seen === window.renderError;
+  });
+  assert.equal(seenByReact, true);
+  await ctx.waitForPageErrors(1);
+  assert.deepEqual(await ctx.settle(), [], 'nothing is reported from the listener or from window.onerror');
+
+  // What an error boundary does next: the error is not marked as reported.
+  await ctx.page.evaluate(() => window.Cronitor.captureException(window.renderError));
+  const events = await ctx.settle();
+  assert.equal(events.length, 1);
+  assert.equal(primaryException(events[0]).value, 'render failed in a development build');
+  assert.equal(primaryException(events[0]).mechanism.handled, true);
+});
+
 test('fetch and XMLHttpRequest give the application the same results as before', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();
