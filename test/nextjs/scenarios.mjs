@@ -907,12 +907,17 @@ const browserScenarios = [
   },
   {
     id: 'client-router-transition',
-    title: 'client navigation leaves a router-transition breadcrumb',
+    title: 'client navigation leaves one navigation breadcrumb per navigation',
     async run(ctx) {
       const { t, sink, sid } = ctx;
       t.expectedEvents = 1;
       await withPage(ctx, '/client/nav', async (page) => {
+        // A link (push), then back and forward (traverse).
         await page.click('#nav-link');
+        await page.waitForSelector('#nav-target');
+        await page.goBack();
+        await page.waitForSelector('#nav-link');
+        await page.goForward();
         await page.waitForSelector('#nav-target');
         await page.click('#trigger');
         const [record] = await sink.waitFor(sid);
@@ -920,16 +925,23 @@ const browserScenarios = [
         checkBrowserEvent(t, ctx, record, '/client/nav/target');
         t.equal(event.message, `client message ${sid}`, 'message');
         const nav = (event.breadcrumbs ?? []).filter((c) => c.category === 'navigation');
-        const from = `/client/nav?case=${sid}`;
-        const to = `/client/nav/target?case=${sid}`;
-        // Today one navigation leaves two breadcrumbs where the application
-        // exports `onRouterTransitionStart`: one from that hook (it knows the
-        // navigation type) and one from the SDK's own history.pushState
-        // instrumentation. Without the hook only the second one exists.
-        const expected = ctx.features.instrumentationClient
-          ? [{ from, to, navigationType: 'push' }, { from, to }]
-          : [{ from, to }];
-        t.equal(nav.map((c) => c.data), expected, 'navigation breadcrumbs');
+        const home = `/client/nav?case=${sid}`;
+        const target = `/client/nav/target?case=${sid}`;
+        // Where the application exports `onRouterTransitionStart`, the
+        // breadcrumb comes from that hook and says what kind of navigation it
+        // was. The SDK's own history instrumentation sees the same navigation
+        // and must not add a second breadcrumb. Without the hook (before
+        // Next.js 15.3) the history instrumentation is the only source.
+        const type = (navigationType) => (ctx.features.instrumentationClient ? { navigationType } : {});
+        t.equal(
+          nav.map((c) => c.data),
+          [
+            { from: home, to: target, ...type('push') },
+            { from: target, to: home, ...type('traverse') },
+            { from: home, to: target, ...type('traverse') },
+          ],
+          'navigation breadcrumbs',
+        );
       });
     },
   },

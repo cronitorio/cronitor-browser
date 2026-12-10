@@ -20,6 +20,27 @@ import { init as reactInit, ErrorBoundary, reactErrorHandler, withErrorBoundary 
 
 let lastKnownRoute = '';
 
+// One client navigation reaches the SDK twice: through `onRouterTransitionStart`
+// and through the history instrumentation of the browser core (pushState,
+// popstate). The two must leave one breadcrumb.
+/** Where the router said it is going. The history change to it is the same navigation (link, router.push). */
+let pendingTransitionTo: string | null = null;
+/** The last breadcrumb of the history instrumentation. On back/forward it comes before the router's call. */
+let lastHistoryNavigation: { to: string; data: Record<string, unknown> } | null = null;
+/** True while `onRouterTransitionStart` adds its own breadcrumb. */
+let addingTransitionBreadcrumb = false;
+
+/** The route as the history instrumentation writes it: path, query and hash. Next.js passes a full URL on back/forward. */
+function routeOf(href: string): string {
+  if (typeof location === 'undefined' || !href) return href;
+  try {
+    const url = new URL(href, location.href);
+    return url.origin === location.origin ? `${url.pathname}${url.search}${url.hash}` : href;
+  } catch {
+    return href;
+  }
+}
+
 function currentRoute(): string {
   if (typeof location === 'undefined') return '';
   return `${location.pathname || ''}${location.search || ''}${location.hash || ''}`;
@@ -51,8 +72,24 @@ function serverReportsRequestErrors(): boolean {
 
 export function init(options: CronitorBrowserOptions = {}): CronitorClient {
   const userBeforeSend = options.beforeSend;
+  const userBeforeBreadcrumb = options.beforeBreadcrumb;
+  pendingTransitionTo = null;
+  lastHistoryNavigation = null;
   const client = reactInit({
     ...options,
+    beforeBreadcrumb(crumb, hint) {
+      if (crumb.category === 'navigation' && !addingTransitionBreadcrumb) {
+        const to = crumb.data && typeof crumb.data.to === 'string' ? crumb.data.to : null;
+        if (to !== null && to === pendingTransitionTo) {
+          // `onRouterTransitionStart` has recorded this navigation.
+          pendingTransitionTo = null;
+          return null;
+        }
+        pendingTransitionTo = null;
+        lastHistoryNavigation = to !== null && crumb.data ? { to, data: crumb.data } : null;
+      }
+      return typeof userBeforeBreadcrumb === 'function' ? userBeforeBreadcrumb(crumb, hint) : crumb;
+    },
     beforeSend(event, hint) {
       if (isServerErrorCopy(hint?.originalException) && serverReportsRequestErrors()) return null;
       return typeof userBeforeSend === 'function' ? userBeforeSend(event, hint) : event;
@@ -75,18 +112,34 @@ export function onRouterTransitionStart(href: string, navigationType?: string): 
   if (!client || !client.enabled) return;
 
   const from = lastKnownRoute || currentRoute();
-  const to = href || currentRoute();
+  const to = routeOf(href) || currentRoute();
   if (!to || from === to) return;
   lastKnownRoute = to;
 
-  client.addBreadcrumb({
-    category: 'navigation',
-    data: {
-      from,
-      to,
-      ...(navigationType ? { navigationType } : {}),
-    },
-  });
+  const recorded = lastHistoryNavigation;
+  lastHistoryNavigation = null;
+  if (recorded && recorded.to === to && currentRoute() === to) {
+    // Back or forward: the URL has changed already and the history
+    // instrumentation has recorded the navigation. Say what kind it was on
+    // that breadcrumb instead of adding a second one.
+    if (navigationType) recorded.data.navigationType = navigationType;
+    return;
+  }
+
+  pendingTransitionTo = to;
+  addingTransitionBreadcrumb = true;
+  try {
+    client.addBreadcrumb({
+      category: 'navigation',
+      data: {
+        from,
+        to,
+        ...(navigationType ? { navigationType } : {}),
+      },
+    });
+  } finally {
+    addingTransitionBreadcrumb = false;
+  }
 }
 
 export {
