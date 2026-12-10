@@ -13,9 +13,9 @@ import { SDK_NAME, SDK_VERSION } from './version.js';
 import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
 import { BrowserTransport } from './transport.js';
 import { MAX_BREADCRUMBS, Scope } from './scope.js';
-import { buildExceptionValues } from './client.js';
+import { buildExceptionValues, getCapturedEventId, markCaptured, wasCaptured } from './client.js';
 import { attachDebugMeta } from './debug-ids-runtime.js';
-import { isDuplicateEvent, shouldFilterEvent } from './dedupe.js';
+import { shouldFilterEvent } from './dedupe.js';
 import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } from './serialize.js';
 
 const SERVER_STATE_KEY = Symbol.for('cronitor.nextjs.server.state');
@@ -277,7 +277,6 @@ class NextServerClient {
   /** Process-wide data: it is on every event, under the data of the request. */
   public readonly scope = new Scope();
   private transport: BrowserTransport | null = null;
-  private lastEvent: CronitorEvent | null = null;
   private _lastEventId: string | null = null;
   private pendingTasks = new Set<Promise<void>>();
 
@@ -332,6 +331,14 @@ class NextServerClient {
   public captureException(error: unknown, hint?: EventHint): string | null {
     if (!this.enabled) return null;
     try {
+      // A server handles many requests, and the same failure in two of them is
+      // two events: comparing an event with the one before it (what the
+      // browser entry does) would drop all but the first. Only an error
+      // object that was already reported is a duplicate, for example one
+      // that a handler passed to captureException() and threw again, which
+      // Next.js then hands to onRequestError.
+      const trackable = this.options.dedupe !== false && error !== null && typeof error === 'object';
+      if (trackable && wasCaptured(error)) return getCapturedEventId(error);
       const mechanism = hint?.mechanism || { type: 'generic', handled: true };
       const event = this._buildBaseEvent(hint?.level || hint?.captureContext?.level || 'error', hint);
       event.exception = {
@@ -339,7 +346,12 @@ class NextServerClient {
       };
       attachDebugMeta(event);
       rewriteEventFrames(event);
-      return this._sendEvent(event, { ...hint, originalException: hint?.originalException ?? error });
+      // Marked even when the event is sampled out or filtered: the decision
+      // holds for the error, whoever reports it next.
+      if (trackable) markCaptured(error);
+      const eventId = this._sendEvent(event, { ...hint, originalException: hint?.originalException ?? error });
+      if (trackable && eventId) markCaptured(error, eventId);
+      return eventId;
     } catch (err) {
       if (this.options.debug) console.warn('[cronitor-browser/nextjs/server] captureException failed:', err);
       return null;
@@ -438,7 +450,6 @@ class NextServerClient {
       if (sampleRate <= 0 || Math.random() >= sampleRate) return null;
     }
     if (shouldFilterEvent(event, this.options)) return null;
-    if (this.options.dedupe !== false && isDuplicateEvent(event, this.lastEvent)) return null;
 
     if (typeof this.options.beforeSend === 'function') {
       let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
@@ -452,7 +463,6 @@ class NextServerClient {
         const pending = (modified as Promise<CronitorEvent | null>)
           .then((resolved) => {
             if (!resolved) return;
-            this.lastEvent = resolved;
             return this.transport?.send(resolved) || undefined;
           })
           .catch(() => undefined)
@@ -466,7 +476,6 @@ class NextServerClient {
       event = modified as CronitorEvent;
     }
 
-    this.lastEvent = event;
     this._lastEventId = event.event_id;
     const sendPromise = this.transport?.send(event);
     if (sendPromise) {

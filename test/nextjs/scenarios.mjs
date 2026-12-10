@@ -365,6 +365,26 @@ function serverScenarios(runtime) {
       },
     },
     {
+      id: `app-route-caught-rethrown-${runtime}`,
+      title: `route handler reports an error with captureException and throws it again: one event ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        // The handler's own report is sent. `onRequestError` gets the same
+        // error object afterwards and must not send it a second time. On the
+        // Edge runtime the hook runs in the Node.js copy of the SDK (see
+        // edgeHandlerQuirk): the mark on the error object tells it too.
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/api/${runtime}/caught-rethrown`);
+        t.equal(res.status, 500, 'response status');
+        const [record] = await sink.waitFor(sid);
+        const exc = primaryException(record.event);
+        checkServerRuntime(t, record.event, runtime);
+        t.equal(exc?.value, `caught boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
+      },
+    },
+    {
       id: `app-route-message-${runtime}`,
       title: `route handler sends captureMessage with level, tag and breadcrumb and answers 200 ${on}`,
       async run(ctx) {
@@ -519,6 +539,37 @@ function scopeScenarios(runtime) {
     },
   ];
 }
+
+const repeatedScenarios = [
+  {
+    id: 'server-repeated-error',
+    title: 'three requests that fail with the same error produce three events',
+    requires: ['onRequestError'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 3;
+      for (let i = 0; i < 3; i++) {
+        const res = await ctx.httpRequest(`${ctx.baseUrl}/api/node/throw?case=${sid}`);
+        t.equal(res.status, 500, `response status of request ${i + 1}`);
+      }
+      const records = await sink.waitFor(sid, 3, 5_000);
+      t.equal(new Set(records.map((r) => r.event.event_id)).size, 3, 'distinct event ids');
+    },
+  },
+  {
+    id: 'server-repeated-message',
+    title: 'three requests that send the same captureMessage produce three events',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 3;
+      for (let i = 0; i < 3; i++) {
+        const res = await ctx.httpRequest(`${ctx.baseUrl}/api/node/message?case=${sid}`);
+        t.equal(res.status, 200, `response status of request ${i + 1}`);
+      }
+      await sink.waitFor(sid, 3, 5_000);
+    },
+  },
+];
 
 const controlFlowScenarios = [
   {
@@ -891,6 +942,7 @@ export const scenarios = [
   ...serverScenarios('edge'),
   ...scopeScenarios('node'),
   ...scopeScenarios('edge'),
+  ...repeatedScenarios,
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,

@@ -315,3 +315,40 @@ describe('Next.js server entry: scope per request', () => {
     }
   });
 });
+
+describe('Next.js server entry: duplicates', () => {
+  const failingRequest = (): Error => new Error('database is down');
+
+  it('reports the same kind of error from different requests every time', async () => {
+    const events = start();
+    for (let i = 0; i < 5; i++) {
+      // Same message, same stack: only the object differs.
+      await Cronitor.onRequestError(failingRequest(), REQUEST, CONTEXT);
+    }
+    for (let i = 0; i < 3; i++) Cronitor.captureMessage('cache miss');
+    await Cronitor.flush();
+    assert.equal(events.filter((e) => e.exception).length, 5);
+    assert.equal(events.filter((e) => e.message === 'cache miss').length, 3);
+  });
+
+  it('reports one error object once: captureException, then onRequestError for the rethrown error', async () => {
+    const events = start();
+    const error = failingRequest();
+    const first = Cronitor.captureException(error);
+    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
+    const again = Cronitor.captureException(error);
+    await Cronitor.flush();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].event_id, first);
+    assert.equal(again, first, 'the second call returns the id of the event that was sent');
+  });
+
+  it('reports one error object every time with dedupe: false', async () => {
+    const events = start({ dedupe: false });
+    const error = failingRequest();
+    Cronitor.captureException(error);
+    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
+    await Cronitor.flush();
+    assert.equal(events.length, 2);
+  });
+});

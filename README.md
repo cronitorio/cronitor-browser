@@ -146,6 +146,7 @@ export async function GET() {
 
   On a runtime that has no `AsyncLocalStorage` at all, `withScope` covers the synchronous part of its callback only; pass the data with the capture call there.
 
+- **Repeated errors.** On the server every failing request produces its own event, also when the error is the same as the one before. One error object is reported once: if a handler passes an error to `captureException` and throws it again, `onRequestError` does not send it a second time. `dedupe: false` turns this off.
 - Under `next start`, an error thrown by an Edge route handler is reported by the Node.js copy of the SDK (see below). That copy does not see what the handler set in the Edge runtime: the event carries the process-wide data only.
 
 ## Options
@@ -165,7 +166,7 @@ export async function GET() {
 | `denyUrls` | `Array<string \| RegExp>` | `[]` | Drop events whose top stack frame URL matches any pattern. |
 | `allowUrls` | `Array<string \| RegExp>` | `[]` | When non-empty, only send events whose top stack frame URL matches. |
 | `maxBreadcrumbs` | `number` | `100` | Maximum breadcrumbs kept in the ring buffer (capped at `100`). |
-| `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. |
+| `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. In `cronitor-browser/nextjs/server` only an error object that was already reported is a duplicate (see the Next.js section). |
 | `enabled` | `boolean` | `true` | Disable the SDK completely when `false`. |
 | `debug` | `boolean` | `false` | Log internal SDK diagnostics to the console. |
 | `captureConsoleErrors` | `boolean` | `false` | Also capture `console.error(...)` calls as events (breadcrumbs are always recorded). |

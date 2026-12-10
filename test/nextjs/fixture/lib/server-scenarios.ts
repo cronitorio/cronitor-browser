@@ -25,6 +25,17 @@ export async function caughtRoute(request: Request): Promise<Response> {
   return Response.json({ ok: true, eventId });
 }
 
+// Reports the error itself, then lets it go on to Next.js, which hands the
+// same error object to `onRequestError`.
+export async function caughtAndRethrownRoute(request: Request): Promise<Response> {
+  try {
+    failingOperation(caseOf(request));
+  } catch (err) {
+    Cronitor.captureException(err);
+    throw err;
+  }
+}
+
 export async function messageRoute(request: Request): Promise<Response> {
   const id = caseOf(request);
   const eventId = Cronitor.withScope((scope) => {
