@@ -21,6 +21,9 @@ const GECKO_EVAL_RE = /^(.+?)\s+line\s+(\d+)\s+>\s+(?:eval|Function)(?::\d+:\d+)
 // Safari bare URL line without "@": "https://example.com/a.js:10:5"
 const BARE_URL_RE = /^\s*((?:https?|file|blob|webpack(?:-[\w-]+)?|app):\/\/.+?):(\d+)(?::(\d+))?\s*$/;
 
+// React 16 component stack: "in Cart", "in Cart (created by App)", "in Cart (at App.js:12)"
+const REACT16_COMPONENT_RE = /^\s*in\s+(\S+)(?:\s+\((?:created by\s+[^)]*|at\s+([^)]+))\))?\s*$/;
+
 export interface ParseStackOptions {
   /** Parse React componentStack lines (e.g. "at div" with no URL). */
   componentStack?: boolean;
@@ -79,6 +82,17 @@ function cleanFnName(fn: string | undefined): string {
 
 function parseLine(line: string, isComponentStack: boolean): StackFrame | null {
   if (!line || !line.trim()) return null;
+
+  // 0. React 16 component stack line. React 17 and later use the engine's own frame format.
+  if (isComponentStack) {
+    const legacy = REACT16_COMPONENT_RE.exec(line);
+    if (legacy) {
+      const loc: { filename: string; lineno?: number; colno?: number } = legacy[2]
+        ? splitLocation(legacy[2])
+        : { filename: '<anonymous>' };
+      return buildFrame(loc.filename, cleanFnName(legacy[1]), loc.lineno, loc.colno, true);
+    }
+  }
 
   // 1. V8 format: starts with optional spaces + "at "
   if (/^\s*at\s+/.test(line)) {
