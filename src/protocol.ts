@@ -108,7 +108,7 @@ export function serializeEnvelope(
   event: CronitorEvent,
   sentAt = new Date(),
   sdkName = SDK_NAME,
-): { body: string; bytes: number } {
+): { body: string; bytes: number; eventBytes: number } {
   const { json: eventJson, bytes: eventBytes } = serializeEvent(event);
   const header = JSON.stringify({
     event_id: event.event_id,
@@ -120,7 +120,7 @@ export function serializeEnvelope(
     length: eventBytes,
   });
   const body = `${header}\n${itemHeader}\n${eventJson}\n`;
-  return { body, bytes: utf8ByteLength(body) };
+  return { body, bytes: utf8ByteLength(body), eventBytes };
 }
 
 function getHeader(

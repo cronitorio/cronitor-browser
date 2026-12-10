@@ -1,9 +1,19 @@
 import type { CronitorEvent, SeverityLevel } from './types.js';
 
-export const MAX_EVENT_BYTES = 200 * 1024;
+/** The largest event JSON that is sent, in bytes. A larger event is trimmed, or dropped. */
+export const MAX_EVENT_BYTES = 200_000;
 const TRIMMED_BREADCRUMBS = 20;
-const KEEP_CONTEXTS = new Set(['browser', 'os', 'runtime', 'react', 'nextjs']);
+const TRIMMED_FRAMES = 20;
+const TRIMMED = '[Trimmed]';
 const FRAME_STRIP_FIELDS = ['vars', 'pre_context', 'post_context', 'context_line'] as const;
+
+// Caps for the fields that trimming does not cut. The server keeps no more of a tag.
+const MAX_TAGS = 50;
+const MAX_KEY_LENGTH = 64;
+const MAX_TAG_VALUE_LENGTH = 400;
+const MAX_FINGERPRINT_PARTS = 32;
+const MAX_USER_FIELDS = 50;
+const MAX_VALUE_LENGTH = 1024;
 
 const LEVEL_MAP: Record<string, SeverityLevel> = {
   fatal: 'fatal',
@@ -164,90 +174,154 @@ export function utf8ByteLength(str: string): number {
   return bytes;
 }
 
+type Json = Record<string, any>;
+
+function isRecord(value: unknown): value is Json {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sizeOf(value: unknown): number {
+  return value === undefined ? 0 : utf8ByteLength(JSON.stringify(value));
+}
+
+function capValue(value: unknown, max: number): unknown {
+  if (typeof value === 'string') return truncate(value, max);
+  return sizeOf(value) > max ? TRIMMED : value;
+}
+
+function capRecord(record: unknown, maxKeys: number, maxValueLength: number): unknown {
+  if (!isRecord(record)) return record;
+  const out: Json = {};
+  for (const key of Object.keys(record).slice(0, maxKeys)) {
+    out[truncate(key, MAX_KEY_LENGTH)] = capValue(record[key], maxValueLength);
+  }
+  return out;
+}
+
+/** A way to make the event smaller: its size in bytes, and a function that does it and returns the bytes saved. */
+type Cut = [size: number, apply: () => number];
+
+function cutKey(cuts: Cut[], record: Json, key: string, replacement?: string): void {
+  const size = sizeOf(record[key]) - (replacement ? sizeOf(replacement) : 0);
+  if (size <= 0) return;
+  cuts.push([
+    size,
+    () => {
+      if (replacement) record[key] = replacement;
+      else delete record[key];
+      return size;
+    },
+  ]);
+}
+
+/**
+ * The event as JSON. Tags, the user and the fingerprint are capped. An event that is still
+ * over `MAX_EVENT_BYTES` is cut, the largest part first, until it fits. The parts are: the
+ * breadcrumbs before the newest 20, the newest 20 breadcrumbs, each extra value, and each
+ * context. The stack traces are cut only when that is not enough: the frames before the
+ * newest 20, the source lines of frames, the debug IDs. `extra._trimmed` says that something
+ * was cut. The result can still be over the limit: the transport drops it then.
+ */
 export function serializeEvent(event: CronitorEvent): { json: string; bytes: number } {
-  let json = JSON.stringify(jsonSafe(event, 8, 200));
-  let bytes = utf8ByteLength(json);
-  if (bytes <= MAX_EVENT_BYTES) {
-    return { json, bytes };
+  const copy = jsonSafe(event, 8, 200) as Json;
+  if (copy.tags) copy.tags = capRecord(copy.tags, MAX_TAGS, MAX_TAG_VALUE_LENGTH);
+  if (copy.user) copy.user = capRecord(copy.user, MAX_USER_FIELDS, MAX_VALUE_LENGTH);
+  if (Array.isArray(copy.fingerprint)) {
+    copy.fingerprint = copy.fingerprint.slice(0, MAX_FINGERPRINT_PARTS).map((part) => capValue(part, MAX_VALUE_LENGTH));
   }
 
-  const copy: CronitorEvent = JSON.parse(json);
+  let json = JSON.stringify(copy);
+  let bytes = utf8ByteLength(json);
+  if (bytes <= MAX_EVENT_BYTES) return { json, bytes };
 
-  const recheck = (): boolean => {
-    copy.extra = { ...(copy.extra || {}), _trimmed: true };
-    json = JSON.stringify(copy);
-    bytes = utf8ByteLength(json);
-    return bytes <= MAX_EVENT_BYTES;
+  // Applies the cuts, the largest first, until the event fits. The size is estimated after
+  // each cut, and the event is serialized again only when the estimate fits.
+  const trim = (cuts: Cut[]): void => {
+    cuts.sort((a, b) => b[0] - a[0]);
+    let estimate = bytes;
+    cuts.forEach((cut, index) => {
+      if (bytes <= MAX_EVENT_BYTES) return;
+      estimate -= cut[1]();
+      if (estimate <= MAX_EVENT_BYTES || index === cuts.length - 1) {
+        copy.extra = { ...(isRecord(copy.extra) ? copy.extra : {}), _trimmed: true };
+        json = JSON.stringify(copy);
+        estimate = bytes = utf8ByteLength(json);
+      }
+    });
   };
 
-  if (Array.isArray(copy.breadcrumbs) && copy.breadcrumbs.length > 0) {
-    if (copy.breadcrumbs.length > TRIMMED_BREADCRUMBS) {
-      copy.breadcrumbs = copy.breadcrumbs.slice(-TRIMMED_BREADCRUMBS);
-      if (recheck()) return { json, bytes };
+  const data: Cut[] = [];
+  const crumbs = copy.breadcrumbs;
+  if (Array.isArray(crumbs) && crumbs.length > 0) {
+    const newest = crumbs.slice(-TRIMMED_BREADCRUMBS);
+    const olderSize = sizeOf(crumbs) - sizeOf(newest);
+    if (olderSize > 0) {
+      data.push([
+        olderSize,
+        () => {
+          if (!copy.breadcrumbs) return 0;
+          copy.breadcrumbs = newest;
+          return olderSize;
+        },
+      ]);
     }
-    if (copy.breadcrumbs.length > 0) {
-      delete copy.breadcrumbs;
-      if (recheck()) return { json, bytes };
+    data.push([
+      sizeOf(newest),
+      () => {
+        const size = sizeOf(copy.breadcrumbs);
+        delete copy.breadcrumbs;
+        return size;
+      },
+    ]);
+  }
+  for (const [record, replacement] of [[copy.extra, TRIMMED], [copy.contexts]]) {
+    if (isRecord(record)) {
+      for (const key of Object.keys(record)) cutKey(data, record, key, replacement);
     }
   }
 
-  if (copy.extra && typeof copy.extra === 'object') {
-    const entries: Array<[string, number]> = [];
-    for (const key of Object.keys(copy.extra)) {
-      if (key === '_trimmed') continue;
-      const valSize = utf8ByteLength(JSON.stringify(copy.extra[key]));
-      if (valSize > 11) {
-        entries.push([key, valSize]);
-      }
-    }
-    entries.sort((a, b) => b[1] - a[1]);
-    let estBytes = bytes;
-    let trimmedExtra = false;
-    for (const [key, valSize] of entries) {
-      copy.extra[key] = '[Trimmed]';
-      trimmedExtra = true;
-      estBytes -= valSize - 11;
-      if (estBytes <= MAX_EVENT_BYTES) {
-        if (recheck()) return { json, bytes };
-        estBytes = bytes;
-      }
-    }
-    if (trimmedExtra && recheck()) return { json, bytes };
-  }
-
-  if (copy.contexts && typeof copy.contexts === 'object') {
-    let removedContext = false;
-    for (const key of Object.keys(copy.contexts)) {
-      if (!KEEP_CONTEXTS.has(key)) {
-        delete copy.contexts[key];
-        removedContext = true;
-      }
-    }
-    if (removedContext) {
-      if (Object.keys(copy.contexts).length === 0) delete copy.contexts;
-      if (recheck()) return { json, bytes };
+  const stack: Cut[] = [];
+  cutKey(stack, copy, 'debug_meta');
+  const traces: Json[] = [];
+  let olderFrames = 0;
+  let sourceLines = 0;
+  for (const value of (isRecord(copy.exception) && Array.isArray(copy.exception.values) && copy.exception.values) || []) {
+    const trace = isRecord(value) && value.stacktrace;
+    if (!isRecord(trace) || !Array.isArray(trace.frames)) continue;
+    traces.push(trace);
+    olderFrames += sizeOf(trace.frames) - sizeOf(trace.frames.slice(-TRIMMED_FRAMES));
+    for (const frame of trace.frames) {
+      for (const field of FRAME_STRIP_FIELDS) sourceLines += isRecord(frame) ? sizeOf(frame[field]) : 0;
     }
   }
-
-  if (copy.exception && Array.isArray(copy.exception.values)) {
-    let strippedFrame = false;
-    for (const val of copy.exception.values) {
-      const frames = val.stacktrace?.frames;
-      if (!Array.isArray(frames)) continue;
-      for (const frame of frames) {
-        const rec = frame as unknown as Record<string, unknown>;
-        for (const field of FRAME_STRIP_FIELDS) {
-          if (field in rec) {
-            delete rec[field];
-            strippedFrame = true;
+  if (olderFrames > 0) {
+    stack.push([
+      olderFrames,
+      () => {
+        for (const trace of traces) trace.frames = trace.frames.slice(-TRIMMED_FRAMES);
+        return olderFrames;
+      },
+    ]);
+  }
+  if (sourceLines > 0) {
+    stack.push([
+      sourceLines,
+      () => {
+        for (const trace of traces) {
+          for (const frame of trace.frames) {
+            for (const field of FRAME_STRIP_FIELDS) if (isRecord(frame)) delete frame[field];
           }
         }
-      }
-    }
-    if (strippedFrame) {
-      recheck();
-    }
+        return sourceLines;
+      },
+    ]);
   }
+
+  // When all of the data is not enough, the stack traces are what is large: they go first,
+  // and the data is cut only as far as is still needed.
+  const dataIsEnough = bytes - data.reduce((sum, cut) => sum + cut[0], 0) <= MAX_EVENT_BYTES;
+  trim(dataIsEnough ? data : stack);
+  trim(dataIsEnough ? stack : data);
 
   return { json, bytes };
 }

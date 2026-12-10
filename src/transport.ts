@@ -1,5 +1,6 @@
 import type { CronitorEvent, TransportFn, TransportResponse } from './types.js';
 import { parseRateLimitMs, serializeEnvelope } from './protocol.js';
+import { MAX_EVENT_BYTES } from './serialize.js';
 
 const MAX_IN_FLIGHT = 30;
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
@@ -86,11 +87,22 @@ export class BrowserTransport {
       return null;
     }
 
-    let serialized: { body: string; bytes: number };
+    let serialized: { body: string; bytes: number; eventBytes: number };
     try {
       serialized = serializeEnvelope(event, new Date(), this.sdkName);
     } catch (err) {
       if (this.debug) this.warn('[cronitor-browser] Failed to serialize envelope:', err);
+      return null;
+    }
+
+    // The server discards an event that is too large. Sending it would only use the network.
+    if (serialized.eventBytes > MAX_EVENT_BYTES) {
+      this.dropped += 1;
+      if (this.debug) {
+        this.warn(
+          `[cronitor-browser] Event dropped: ${serialized.eventBytes} bytes after trimming, the limit is ${MAX_EVENT_BYTES}.`,
+        );
+      }
       return null;
     }
 

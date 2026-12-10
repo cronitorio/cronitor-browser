@@ -149,6 +149,14 @@ export default function Error({ error }) {
 - `flush(timeoutMs)` with `timeoutMs > 0` resolves `true` if drained in time, or `false` if the timeout elapses first.
 - `close(timeoutMs?)` synchronously tears down global hooks and flushes pending deliveries with the same timeout semantics.
 
+### Size limits
+
+An event is at most 200,000 bytes of JSON. The SDK keeps it under that limit in three steps:
+
+- Always: strings are cut to 4,096 characters, objects to 200 keys and arrays to 200 items. Tags are cut to 50, with 64 characters of each key and 400 of each value. The user is cut to 50 fields with 1,024 characters of each value. The fingerprint is cut to 32 parts of 1,024 characters.
+- When the event is still too large, the largest part is cut first, until the event fits: the breadcrumbs before the newest 20, the newest 20 breadcrumbs, each `extra` value (replaced by `"[Trimmed]"`), each context. Stack traces are cut only when that is not enough: the frames before the newest 20 of each exception, and the debug IDs. The event then carries `extra._trimmed: true`.
+- An event that is still over the limit is not sent, because the server would discard it. With `debug: true` the SDK logs `Event dropped: <n> bytes after trimming, the limit is 200000.`
+
 ## Debug IDs
 
 `cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is inserted before the file's code (after any hashbang, preserving `"use strict"` directive prologues), with `//# debugId=` appended at the end and source map line numbers (including sectioned/index maps) shifted by one line at the insertion point.
