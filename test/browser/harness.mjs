@@ -341,6 +341,25 @@ export function runInlineScript(page, code) {
   return page.evaluate((source) => window.app.run(source), code);
 }
 
+/** What an event says: its message, or the value of its primary exception. */
+export function textOf(event) {
+  return event.message ?? primaryException(event).value;
+}
+
+/**
+ * Events keyed by `textOf()`. Each event travels in its own request, so the order in which
+ * they reach the sink is not the order in which they were captured.
+ */
+export function byText(events) {
+  const map = {};
+  for (const event of events) {
+    const text = textOf(event);
+    assert.equal(text in map, false, `two events say ${JSON.stringify(text)}`);
+    map[text] = event;
+  }
+  return map;
+}
+
 /** The exception the server reads `handled`, the title and the culprit from. */
 export function primaryException(event) {
   const values = event.exception?.values;

@@ -1,7 +1,7 @@
 // Scope data on events: user, tags, contexts, extra, and withScope isolation.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { useBrowser } from './harness.mjs';
+import { byText, useBrowser } from './harness.mjs';
 
 const suite = useBrowser();
 
@@ -52,7 +52,7 @@ test('setUser(null) and setContext(name, null) remove what was set', async (t) =
     C.setContext('order', null);
     C.captureMessage('without');
   });
-  const [withData, without] = await ctx.settle();
+  const { with: withData, without } = byText(await ctx.settle());
 
   assert.deepEqual(withData.user, { id: 'u_1' });
   assert.deepEqual(withData.contexts.order, { id: 1 });
@@ -97,7 +97,7 @@ test('withScope changes apply inside the callback only', async (t) => {
     C.captureMessage('after');
     return value;
   });
-  const [before, inside, after] = await ctx.settle();
+  const { before, inside, after } = byText(await ctx.settle());
 
   assert.equal(returned, 'callback result');
   assert.deepEqual(inside.tags, { app: 'shop', step: 'payment' });
@@ -143,7 +143,8 @@ test('withScope nests, and restores the scope when the callback throws', async (
     C.captureMessage('after throw');
     return message;
   });
-  const [inner, outer, afterThrow] = await ctx.settle();
+  const events = byText(await ctx.settle());
+  const [inner, outer, afterThrow] = [events['in inner'], events['in outer'], events['after throw']];
 
   assert.equal(thrown, 'callback failed', 'the error reaches the caller');
   assert.deepEqual(inner.tags, { level: 'inner', only_inner: '1' });

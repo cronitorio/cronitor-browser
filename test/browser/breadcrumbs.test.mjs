@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { test } from 'node:test';
-import { primaryException, useBrowser } from './harness.mjs';
+import { byText, primaryException, useBrowser } from './harness.mjs';
 
 const suite = useBrowser({
   routes: {
@@ -91,7 +91,7 @@ test('typing becomes one ui.input breadcrumb and the typed value is never sent',
   await ctx.page.evaluate(() => window.Cronitor.captureMessage('after typing'));
   await ctx.settle();
 
-  const [envelope] = ctx.sink.envelopes;
+  const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'after typing');
   const inputs = crumbs(envelope.event, 'ui.input');
   assert.equal(inputs.length, 1, 'keystrokes in one field within a second are one breadcrumb');
   assert.equal(inputs[0].message, 'body > main#main.app.shell > input#secret.field');
@@ -210,7 +210,7 @@ test('addBreadcrumb records what the application passes and stamps the time', as
     C.addBreadcrumb({ message: 'later' });
     C.captureMessage('second');
   });
-  const [first, second] = await ctx.settle();
+  const { first, second } = byText(await ctx.settle());
 
   assert.deepEqual(first.breadcrumbs.map((b) => b.message), ['added item', 'with own time']);
   const { timestamp, ...rest } = first.breadcrumbs[0];
@@ -251,7 +251,7 @@ test('beforeBreadcrumb can change or drop a breadcrumb; a throwing hook drops it
   });
   await ctx.settle();
 
-  const [envelope] = ctx.sink.envelopes;
+  const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'after hook');
   assert.deepEqual(
     envelope.event.breadcrumbs.map((b) => b.message || b.data.url),
     ['kept', '[redacted]'],
@@ -300,7 +300,7 @@ test("the SDK's own requests to the ingest host leave no breadcrumb", async (t) 
     await fetch('/api/ok');
     window.Cronitor.captureMessage('three');
   });
-  const [one, two, three] = await ctx.settle();
+  const { one, two, three } = byText(await ctx.settle());
 
   assert.equal('breadcrumbs' in one, false);
   assert.equal('breadcrumbs' in two, false);
@@ -316,7 +316,9 @@ test('captureConsoleErrors: console.error also sends an event', async (t) => {
     console.error('payment widget failed', { code: 7 });
     console.error('wrapped', window.app.makeError('logged with console.error'));
   });
-  const [asMessage, asException] = await ctx.settle();
+  const events = byText(await ctx.settle());
+  const asMessage = events['payment widget failed [object Object]'];
+  const asException = events['logged with console.error'];
 
   assert.equal(asMessage.message, 'payment widget failed [object Object]');
   assert.equal(asMessage.level, 'error');
@@ -349,7 +351,8 @@ test('httpClientErrors: a 5xx answer to fetch or XHR also sends an event', async
   const events = await ctx.settle();
 
   assert.equal(events.length, 2, 'a 404 is not an event');
-  const [viaFetch, viaXhr] = events;
+  const viaFetch = events.find((e) => e.request.url.endsWith('via=fetch'));
+  const viaXhr = events.find((e) => e.request.url.endsWith('via=xhr'));
   const userAgent = await ctx.page.evaluate(() => navigator.userAgent);
 
   assert.equal(primaryException(viaFetch).value, 'HTTP Client Error with status code: 500');

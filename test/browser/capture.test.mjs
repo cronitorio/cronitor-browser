@@ -1,7 +1,7 @@
 // The manual API: captureException, captureMessage, lastEventId.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { primaryException, topFrame, useBrowser } from './harness.mjs';
+import { byText, primaryException, topFrame, useBrowser } from './harness.mjs';
 
 const suite = useBrowser();
 
@@ -47,7 +47,9 @@ test('captureException applies the level, tags, extra and contexts of the hint',
     });
     window.Cronitor.captureException(window.app.makeError('plain'));
   });
-  const [withHint, withContext, plain] = await ctx.settle();
+  const events = await ctx.settle();
+  assert.equal(events.length, 3);
+  const { 'with hint': withHint, 'with capture context': withContext, plain } = byText(events);
 
   assert.equal(withHint.level, 'warning');
   assert.deepEqual(withHint.tags, { area: 'checkout' });
