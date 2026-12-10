@@ -120,6 +120,9 @@ function filterRequestHeaders(rawHeaders: Record<string, string | string[] | und
     if (IP_HEADERS.has(lower)) continue;
     if (SENSITIVE_NAME_RE.test(lower)) {
       out[lower] = '[Filtered]';
+    } else if (lower === 'referer') {
+      // The referring page's URL can carry the same secrets as the request's own.
+      out[lower] = filterUrlQuery(Array.isArray(val) ? val.join(', ') : String(val));
     } else {
       out[lower] = Array.isArray(val) ? val.join(', ') : String(val);
     }
@@ -147,6 +150,15 @@ function filterQueryString(rawQuery: string): string {
       return pair;
     })
     .join('&');
+}
+
+/** Filters the query string of a URL the same way as the query string of the request. */
+function filterUrlQuery(rawUrl: string): string {
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx < 0) return rawUrl;
+  const hashIdx = rawUrl.indexOf('#', qIdx);
+  const end = hashIdx >= 0 ? hashIdx : rawUrl.length;
+  return `${rawUrl.slice(0, qIdx)}?${filterQueryString(rawUrl.slice(qIdx + 1, end))}${rawUrl.slice(end)}`;
 }
 
 function buildNextRequestInfo(request: NextRequestInfo): RequestInfo {

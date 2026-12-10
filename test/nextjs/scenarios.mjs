@@ -29,6 +29,8 @@ const SENSITIVE_HEADERS = {
   Forwarded: 'for=203.0.113.9;proto=https',
   'CF-Connecting-IP': '203.0.113.10',
   'True-Client-IP': '203.0.113.11',
+  // The page the request came from, with the same secret in its query string.
+  Referer: `https://app.example/checkout?step=2&token=${SECRETS.queryToken}`,
   'User-Agent': 'cronitor-nextjs-fixture/1.0',
 };
 const IP_HEADER_NAMES = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'cf-connecting-ip', 'true-client-ip'];
@@ -124,12 +126,13 @@ async function request(ctx, pathname, { method = 'GET', sid = ctx.sid } = {}) {
  *
  * `expected.hookRuntime` is the runtime the hook ran on, which is what the
  * event says. It is not always the runtime of the failing code: see
- * `edgeHandlerQuirk` below.
+ * `edgeHandlerQuirk` below. `expected.fromBrowser` marks a request that
+ * Chromium sent; the others come from `request()` with SENSITIVE_HEADERS.
  */
 function checkRequestError(t, ctx, record, expected) {
   const event = record.event;
   const method = expected.method ?? 'GET';
-  const query = expected.query ?? `case=${ctx.sid}&token=[Filtered]`;
+  const query = expected.fromBrowser ? `case=${ctx.sid}` : `case=${ctx.sid}&token=[Filtered]`;
   checkEnvelope(t, record);
   checkCommon(t, ctx, event);
   checkServerRuntime(t, event, expected.hookRuntime);
@@ -164,7 +167,17 @@ function checkRequestError(t, ctx, record, expected) {
   t.equal(event.request?.method, method, 'request.method');
   t.equal(event.request?.url, `${ctx.baseUrl}${expected.path}?${query}`, 'request.url');
   t.equal(event.request?.query_string, query, 'request.query_string');
-  t.match(event.request?.headers?.['user-agent'], expected.userAgent ?? /^cronitor-nextjs-fixture\/1\.0$/, 'request.headers.user-agent');
+  if (expected.fromBrowser) {
+    t.match(event.request?.headers?.['user-agent'], /Chrome/, 'request.headers.user-agent');
+  } else {
+    t.equal(event.request?.headers?.['user-agent'], SENSITIVE_HEADERS['User-Agent'], 'request.headers.user-agent');
+    // The referer stays, with its query string filtered like the request's own.
+    t.equal(
+      event.request?.headers?.referer,
+      'https://app.example/checkout?step=2&token=[Filtered]',
+      'request.headers.referer',
+    );
+  }
   t.equal(event.breadcrumbs, undefined, 'event.breadcrumbs');
 }
 
@@ -244,11 +257,10 @@ function serverScenarios(runtime) {
             method: 'POST',
             message: 'server action boom',
             path: `/actions/${runtime}`,
-            query: `case=${sid}`,
+            fromBrowser: true,
             routerKind: 'App Router',
             routePath: `/actions/${runtime}`,
             routeType: 'action',
-            userAgent: /Chrome/,
           });
         });
       },
@@ -702,11 +714,10 @@ const browserScenarios = [
             hookRuntime: 'node',
             message: 'server component boom',
             path: '/rsc/node/throw',
-            query: `case=${sid}`,
+            fromBrowser: true,
             routerKind: 'App Router',
             routePath: '/rsc/node/throw',
             routeType: 'render',
-            userAgent: /Chrome/,
           });
           checkBrowserEvent(t, ctx, client, '/rsc/node/throw');
           const exc = primaryException(client.event);
