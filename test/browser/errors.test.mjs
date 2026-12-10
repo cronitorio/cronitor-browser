@@ -171,6 +171,22 @@ test('uncaught throw of null from a script file points at the file, line and col
   assert.ok(frame.colno > 0);
 });
 
+test('uncaught throw of null with no file name has no stack, not the stack of the SDK', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  // An inline script that was inserted by a script has an empty ErrorEvent.filename.
+  await runInlineScript(ctx.page, `throw null`);
+  await ctx.sink.waitForEvents(1);
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 1);
+  const exception = primaryException(events[0]);
+  assert.equal(exception.value, 'Uncaught null');
+  assert.deepEqual(exception.mechanism, { type: ONERROR, handled: false, synthetic: true });
+  assert.equal(exception.stacktrace, undefined);
+});
+
 test('unhandled rejection with an Error', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();
@@ -492,4 +508,26 @@ test('"Script error." from a cross-origin script is ignored by default', async (
   await seen;
 
   assert.deepEqual(await ctx.settle(), []);
+});
+
+test('"Script error." is sent without a stack when the default ignore list is off', async (t) => {
+  const other = await startSite({ mounts: { '/': FIXTURES } });
+  t.after(() => other.close());
+  const ctx = await suite.open(t);
+  await ctx.init({ ignoreErrorsDefaults: false });
+
+  await ctx.page.evaluate((src) => {
+    const script = document.createElement('script');
+    script.src = src;
+    document.head.appendChild(script);
+  }, `${other.url}/third-party.js`);
+  await ctx.sink.waitForEvents(1);
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 1);
+  const exception = primaryException(events[0]);
+  assert.equal(exception.value, 'Script error.');
+  assert.deepEqual(exception.mechanism, { type: ONERROR, handled: false, synthetic: true });
+  assert.equal(exception.stacktrace, undefined);
+  assert.doesNotMatch(JSON.stringify(events[0]), /details the page must not see/);
 });

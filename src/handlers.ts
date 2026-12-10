@@ -140,6 +140,8 @@ export function installHandlers(hooks: HandlerHooks): {
 
         // Fallback when only message/filename/lineno/colno are available (e.g. Script error).
         const synthetic = new Error(errEv.message || 'Unknown error');
+        // The stack of an Error created here describes this handler, not the failure.
+        synthetic.stack = '';
         if (errEv.filename) {
           const line = errEv.lineno || 0;
           const col = errEv.colno || 0;
