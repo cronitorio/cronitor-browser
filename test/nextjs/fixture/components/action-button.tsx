@@ -1,0 +1,29 @@
+'use client';
+
+import { useState } from 'react';
+import { failingAction } from '../app/actions/actions';
+import { caseId } from './case-id';
+
+// Calls a server action that throws. The rejection is handled here, so the
+// browser reports nothing: only the server sees an unhandled error.
+export function ActionButton() {
+  const [result, setResult] = useState('idle');
+  return (
+    <>
+      <button
+        id="trigger"
+        onClick={async () => {
+          try {
+            await failingAction(caseId());
+            setResult('resolved');
+          } catch {
+            setResult('rejected');
+          }
+        }}
+      >
+        call server action
+      </button>
+      <p id="action-result">{result}</p>
+    </>
+  );
+}

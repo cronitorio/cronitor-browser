@@ -1,0 +1,735 @@
+// The scenarios that scripts/test-nextjs.mjs runs against the fixture
+// application, and what each of them asserts about the events in the sink.
+//
+// A scenario gets `{ sid, t, baseUrl, sink, httpRequest, browser, major, features }`:
+// `sid` is a unique id that the runner sends as `?case=<sid>` and that the
+// fixture puts into the error message, so the events of one scenario can be
+// told from all others. `t` collects failures (lib/checks.mjs). `requires`
+// lists the features of matrix.mjs a scenario needs.
+
+export const INGEST_KEY = '0'.repeat(32); // fake key: nothing leaves 127.0.0.1
+export const RELEASE = 'fixture@1.2.3';
+
+// Sent with every server request. None of the values may reach an event
+// (decision for all SDKs: no cookies, no client IP, no forwarding/IP headers,
+// no credentials unless the application opts in).
+const SECRETS = {
+  cookie: 'cookie-secret-5d1f',
+  auth: 'auth-secret-5d1f',
+  apiKey: 'apikey-secret-5d1f',
+  queryToken: 'query-secret-5d1f',
+  ipPrefix: '203.0.113.',
+};
+const SENSITIVE_HEADERS = {
+  Cookie: `session=${SECRETS.cookie}; theme=dark`,
+  Authorization: `Bearer ${SECRETS.auth}`,
+  'X-Api-Key': SECRETS.apiKey,
+  'X-Forwarded-For': '203.0.113.7, 10.0.0.1',
+  'X-Real-IP': '203.0.113.8',
+  Forwarded: 'for=203.0.113.9;proto=https',
+  'CF-Connecting-IP': '203.0.113.10',
+  'True-Client-IP': '203.0.113.11',
+  'User-Agent': 'cronitor-nextjs-fixture/1.0',
+};
+const IP_HEADER_NAMES = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'cf-connecting-ip', 'true-client-ip'];
+
+const RUNTIMES = {
+  node: { tag: 'nodejs', contextName: 'node', platform: 'node', label: 'Node.js runtime' },
+  edge: { tag: 'edge', contextName: 'vercel-edge', platform: 'javascript', label: 'Edge runtime' },
+};
+
+// ---- shared checks ---------------------------------------------------------
+
+function primaryException(event) {
+  const values = event.exception?.values;
+  return values && values.length > 0 ? values[values.length - 1] : undefined;
+}
+
+/** The transport: one well-formed envelope, authenticated the way the ingest expects. */
+function checkEnvelope(t, record) {
+  t.equal(record.method, 'POST', 'sink request method');
+  t.equal(record.path, '/e', 'sink request path');
+  t.equal(record.query.sentry_key, INGEST_KEY, 'sentry_key');
+  t.equal(record.query.sentry_version, '7', 'sentry_version');
+  t.match(record.query.sentry_client, /^cronitor-browser\/\d+\.\d+\.\d+/, 'sentry_client');
+  t.equal(record.parseError, null, 'envelope parses');
+  if (!record.envelope) return;
+  t.equal(record.envelope.items.length, 1, 'items in the envelope');
+  const item = record.envelope.items[0];
+  t.equal(item.header.type, 'event', 'item type');
+  t.equal(item.header.length, Buffer.byteLength(item.rawPayload), 'item length header');
+  t.equal(record.envelope.header.event_id, record.event?.event_id, 'envelope header event_id');
+  t.match(record.event?.event_id, /^[0-9a-f]{32}$/, 'event_id');
+}
+
+/** What every event carries, whatever produced it. */
+function checkCommon(t, ctx, event) {
+  t.equal(event.environment, 'production', 'environment');
+  t.equal(event.release, RELEASE, 'release');
+  t.equal(event.sdk?.name, 'cronitor-browser', 'sdk.name');
+  t.equal(event.sdk?.version, ctx.installed.sdk, 'sdk.version');
+  t.ok(
+    typeof event.timestamp === 'number' && Math.abs(event.timestamp - Date.now() / 1000) < 120,
+    `timestamp: expected epoch seconds close to now, got ${event.timestamp}`,
+  );
+}
+
+function checkServerRuntime(t, event, runtime) {
+  const rt = RUNTIMES[runtime];
+  t.equal(event.tags?.runtime, rt.tag, 'tags.runtime');
+  t.equal(event.contexts?.runtime?.name, rt.contextName, 'contexts.runtime.name');
+  t.equal(event.platform, rt.platform, 'platform');
+  t.ok(event.sdk?.integrations?.includes('NextjsServer'), 'sdk.integrations contains NextjsServer');
+}
+
+/** None of the sensitive request data may be anywhere in the envelope. */
+function checkNoPii(t, record) {
+  for (const [name, secret] of Object.entries(SECRETS)) {
+    t.ok(!record.raw.includes(secret), `the envelope contains the ${name} value sent with the request`);
+  }
+  const event = record.event ?? {};
+  t.equal(event.user, undefined, 'event.user');
+  const headerNames = Object.keys(event.request?.headers ?? {}).map((h) => h.toLowerCase());
+  for (const name of IP_HEADER_NAMES) {
+    t.ok(!headerNames.includes(name), `request.headers contains ${name}`);
+  }
+}
+
+/** At least one in-app frame must point into the application's server bundle. */
+function checkServerFrames(t, event) {
+  const frames = primaryException(event)?.stacktrace?.frames ?? [];
+  t.ok(frames.length > 0, 'the exception has stack frames');
+  const inBundle = frames.filter((f) => f.in_app && /^app:\/\/\/_next\/server\//.test(f.filename ?? ''));
+  t.ok(
+    inBundle.length > 0,
+    `no in-app frame points into the server bundle (app:///_next/server/...): ${JSON.stringify(frames.map((f) => f.filename))}`,
+  );
+}
+
+function checkNoException(t, event) {
+  t.equal(event.exception, undefined, 'event.exception (a message has none)');
+  t.equal(event.stacktrace, undefined, 'event.stacktrace (a message has none by default)');
+  t.equal(event.threads, undefined, 'event.threads');
+}
+
+/** GET (or POST) to the application with the sensitive headers attached. */
+async function request(ctx, pathname, { method = 'GET', sid = ctx.sid } = {}) {
+  const url = `${ctx.baseUrl}${pathname}?case=${sid}&token=${SECRETS.queryToken}`;
+  return ctx.httpRequest(url, { method, headers: SENSITIVE_HEADERS });
+}
+
+/**
+ * An event that the `onRequestError` hook produced: unhandled, with the
+ * request and the route that Next.js reported.
+ *
+ * `expected.hookRuntime` is the runtime the hook ran on, which is what the
+ * event says. It is not always the runtime of the failing code: see
+ * `edgeHandlerQuirk` below.
+ */
+function checkRequestError(t, ctx, record, expected) {
+  const event = record.event;
+  const method = expected.method ?? 'GET';
+  const query = expected.query ?? `case=${ctx.sid}&token=[Filtered]`;
+  checkEnvelope(t, record);
+  checkCommon(t, ctx, event);
+  checkServerRuntime(t, event, expected.hookRuntime);
+  checkNoPii(t, record);
+
+  const exc = primaryException(event);
+  t.equal(event.level, 'error', 'level');
+  t.equal(event.message, undefined, 'event.message (an exception event has none)');
+  t.equal(event.exception?.values?.length, 1, 'number of exceptions');
+  t.equal(exc?.type, 'Error', 'exception type');
+  t.equal(exc?.value, `${expected.message} ${ctx.sid}`, 'exception value');
+  t.equal(exc?.mechanism, { type: 'auto.function.nextjs.on_request_error', handled: false }, 'mechanism');
+  checkServerFrames(t, event);
+
+  t.equal(event.transaction, `${method} ${expected.routePath}`, 'transaction');
+  t.equal(
+    {
+      router_kind: event.contexts?.nextjs?.router_kind,
+      router_path: event.contexts?.nextjs?.router_path,
+      route_type: event.contexts?.nextjs?.route_type,
+      request_path: event.contexts?.nextjs?.request_path,
+    },
+    {
+      router_kind: expected.routerKind,
+      router_path: expected.routePath,
+      route_type: expected.routeType,
+      request_path: `${expected.path}?${query}`,
+    },
+    'contexts.nextjs',
+  );
+
+  t.equal(event.request?.method, method, 'request.method');
+  t.equal(event.request?.url, `${ctx.baseUrl}${expected.path}?${query}`, 'request.url');
+  t.equal(event.request?.query_string, query, 'request.query_string');
+  t.match(event.request?.headers?.['user-agent'], expected.userAgent ?? /^cronitor-nextjs-fixture\/1\.0$/, 'request.headers.user-agent');
+  t.equal(event.breadcrumbs, undefined, 'event.breadcrumbs');
+}
+
+// `next start` runs an Edge API route or route handler in a sandbox inside the
+// Node.js server. When such a handler throws, Next.js (15 and 16) reports the
+// error through the Node.js copy of the instrumentation hook, says
+// routerKind 'Pages Router' even for an App Router handler, and names the
+// build entry ('/api/edge/throw/route') instead of the route. The SDK takes
+// the runtime from where the hook runs, so the event says `nodejs`.
+// Server components, server actions, getServerSideProps and middleware on the
+// Edge runtime are reported from inside the sandbox and say `edge`.
+const edgeHandlerQuirk = (runtime) => runtime === 'edge';
+
+// ---- server scenarios --------------------------------------------------------
+
+function serverScenarios(runtime) {
+  const rt = RUNTIMES[runtime];
+  const on = `(${rt.label})`;
+  return [
+    {
+      id: `app-route-throw-${runtime}`,
+      title: `App Router route handler throws ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/api/${runtime}/throw`);
+        t.equal(res.status, 500, 'response status');
+        const [record] = await sink.waitFor(sid);
+        const quirk = edgeHandlerQuirk(runtime);
+        checkRequestError(t, ctx, record, {
+          hookRuntime: quirk ? 'node' : runtime,
+          message: 'route boom',
+          path: `/api/${runtime}/throw`,
+          routerKind: quirk ? 'Pages Router' : 'App Router',
+          routePath: quirk ? `/api/${runtime}/throw/route` : `/api/${runtime}/throw`,
+          routeType: 'route',
+        });
+      },
+    },
+    {
+      id: `app-rsc-throw-${runtime}`,
+      title: `server component throws during render ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/rsc/${runtime}/throw`);
+        t.equal(res.status, 500, 'response status');
+        const [record] = await sink.waitFor(sid);
+        checkRequestError(t, ctx, record, {
+          hookRuntime: runtime,
+          message: 'server component boom',
+          path: `/rsc/${runtime}/throw`,
+          routerKind: 'App Router',
+          routePath: `/rsc/${runtime}/throw`,
+          routeType: 'render',
+        });
+        t.equal(record.event.contexts?.nextjs?.render_source, 'react-server-components', 'contexts.nextjs.render_source');
+      },
+    },
+    {
+      id: `server-action-throw-${runtime}`,
+      title: `server action throws ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        // The page catches the rejected action call, so the browser reports
+        // nothing: the one event is the server's.
+        t.expectedEvents = 1;
+        await withPage(ctx, `/actions/${runtime}`, async (page) => {
+          await page.click('#trigger');
+          await page.waitForSelector('#action-result:text("rejected")');
+          const [record] = await sink.waitFor(sid);
+          checkRequestError(t, ctx, record, {
+            hookRuntime: runtime,
+            method: 'POST',
+            message: 'server action boom',
+            path: `/actions/${runtime}`,
+            query: `case=${sid}`,
+            routerKind: 'App Router',
+            routePath: `/actions/${runtime}`,
+            routeType: 'action',
+            userAgent: /Chrome/,
+          });
+        });
+      },
+    },
+    {
+      id: `pages-api-throw-${runtime}`,
+      title: `Pages Router API route throws ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/api/pages-${runtime}/throw`);
+        t.equal(res.status, 500, 'response status');
+        const [record] = await sink.waitFor(sid);
+        checkRequestError(t, ctx, record, {
+          hookRuntime: edgeHandlerQuirk(runtime) ? 'node' : runtime,
+          message: 'pages api boom',
+          path: `/api/pages-${runtime}/throw`,
+          routerKind: 'Pages Router',
+          routePath: `/api/pages-${runtime}/throw`,
+          routeType: 'route',
+        });
+      },
+    },
+    {
+      id: `pages-gssp-throw-${runtime}`,
+      title: `getServerSideProps throws ${on}`,
+      requires: ['onRequestError'],
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/gssp-${runtime}`);
+        // Not asserted: Next.js answers 500 on the Node.js runtime and 200
+        // with the error page on the Edge runtime.
+        t.note(`HTTP status of the page: ${res.status}`);
+        const [record] = await sink.waitFor(sid);
+        checkRequestError(t, ctx, record, {
+          hookRuntime: runtime,
+          message: 'getServerSideProps boom',
+          path: `/gssp-${runtime}`,
+          routerKind: 'Pages Router',
+          routePath: `/gssp-${runtime}`,
+          routeType: 'render',
+        });
+      },
+    },
+    {
+      id: `app-route-caught-${runtime}`,
+      title: `route handler reports a caught error with captureException and answers 200 ${on}`,
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/api/${runtime}/caught`);
+        t.equal(res.status, 200, 'response status');
+        const body = JSON.parse(res.body);
+        // The response has ended here. The event must arrive all the same.
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkEnvelope(t, record);
+        checkCommon(t, ctx, event);
+        checkServerRuntime(t, event, runtime);
+        checkNoPii(t, record);
+        t.equal(body.eventId, event.event_id, 'event id returned by captureException');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(event.exception?.values?.length, 1, 'number of exceptions');
+        t.equal(exc?.type, 'TypeError', 'exception type');
+        t.equal(exc?.value, `caught boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
+        checkServerFrames(t, event);
+        // Nothing tells the SDK which request it is in: a manual capture has
+        // no request data, no route and no Next.js context.
+        t.equal(event.request, undefined, 'event.request');
+        t.equal(event.transaction, undefined, 'event.transaction');
+        t.equal(event.contexts?.nextjs, undefined, 'contexts.nextjs');
+      },
+    },
+    {
+      id: `app-route-message-${runtime}`,
+      title: `route handler sends captureMessage with level, tag and breadcrumb and answers 200 ${on}`,
+      async run(ctx) {
+        const { t, sink, sid } = ctx;
+        t.expectedEvents = 1;
+        const res = await request(ctx, `/api/${runtime}/message`);
+        t.equal(res.status, 200, 'response status');
+        const body = JSON.parse(res.body);
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkEnvelope(t, record);
+        checkCommon(t, ctx, event);
+        checkServerRuntime(t, event, runtime);
+        checkNoPii(t, record);
+        checkNoException(t, event);
+        t.equal(body.eventId, event.event_id, 'event id returned by captureMessage');
+        t.equal(event.message, `server message ${sid}`, 'message');
+        t.equal(event.level, 'warning', 'level');
+        t.equal(event.tags, { runtime: rt.tag, feature: 'checkout' }, 'tags');
+        t.equal(event.breadcrumbs?.length, 1, 'number of breadcrumbs');
+        const crumb = event.breadcrumbs?.[0] ?? {};
+        t.equal(
+          { category: crumb.category, message: crumb.message, level: crumb.level },
+          { category: 'app', message: `crumb ${sid}`, level: 'info' },
+          'breadcrumb',
+        );
+        t.ok(typeof crumb.timestamp === 'number', 'breadcrumb.timestamp is a number');
+      },
+    },
+  ];
+}
+
+const controlFlowScenarios = [
+  {
+    id: 'app-not-found',
+    title: 'notFound() in a server component is not reported',
+    async run(ctx) {
+      const { t } = ctx;
+      t.expectedEvents = 0;
+      const res = await request(ctx, '/control/not-found');
+      t.equal(res.status, 404, 'response status');
+    },
+  },
+  {
+    id: 'app-redirect',
+    title: 'redirect() in a server component is not reported',
+    async run(ctx) {
+      const { t } = ctx;
+      t.expectedEvents = 0;
+      const res = await request(ctx, '/control/redirect');
+      t.equal(res.status, 307, 'response status');
+      t.equal(res.headers.location, '/', 'Location header');
+    },
+  },
+];
+
+const middlewareScenarios = [
+  {
+    id: 'middleware-throw-edge',
+    title: 'middleware.ts throws (Edge runtime)',
+    requires: ['onRequestError'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      const res = await request(ctx, '/mw/throw');
+      t.equal(res.status, 500, 'response status');
+      const [record] = await sink.waitFor(sid);
+      // What Next.js reports for middleware: not the requested path, and
+      // 'Pages Router' whichever router the application uses. Next.js 16
+      // renamed middleware to proxy and reports it under the new name.
+      const name = ctx.major >= 16 ? 'proxy' : 'middleware';
+      checkRequestError(t, ctx, record, {
+        hookRuntime: 'edge',
+        message: 'middleware boom',
+        path: '/mw/throw',
+        routerKind: 'Pages Router',
+        routePath: `/${name}`,
+        routeType: name,
+      });
+    },
+  },
+];
+
+// ---- browser scenarios -------------------------------------------------------
+
+/**
+ * Opens a page of the application in a fresh browser context, waits until
+ * React has hydrated it, runs `fn`, then waits for the network to go idle so
+ * that a late duplicate event would still reach the sink before the page
+ * closes.
+ */
+async function withPage(ctx, pathname, fn, { waitForHydration = true } = {}) {
+  const browser = await ctx.browser();
+  const context = await browser.newContext();
+  await context.addCookies([{ name: 'session', value: SECRETS.cookie, url: ctx.baseUrl }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const consoleLines = [];
+  page.on('console', (msg) => consoleLines.push(`[${msg.type()}] ${msg.text()}`));
+  page.on('pageerror', (err) => consoleLines.push(`[pageerror] ${err.message}`));
+  try {
+    const response = await page.goto(`${ctx.baseUrl}${pathname}?case=${ctx.sid}`);
+    if (waitForHydration) await page.waitForSelector('html[data-hydrated="true"]', { state: 'attached' });
+    const result = await fn(page, response, consoleLines);
+    await page.waitForLoadState('networkidle');
+    return result;
+  } catch (err) {
+    err.message += `\nbrowser console:\n  ${consoleLines.slice(-15).join('\n  ') || '(empty)'}`;
+    throw err;
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * What every event from the browser carries. `router` says which React the
+ * page runs on: the App Router uses the React build that ships inside Next.js,
+ * the Pages Router uses the installed `react` package.
+ */
+function checkBrowserEvent(t, ctx, record, pathname, { router = 'app' } = {}) {
+  const event = record.event;
+  checkEnvelope(t, record);
+  checkCommon(t, ctx, event);
+  t.equal(event.platform, 'javascript', 'platform');
+  t.equal(event.tags?.runtime, 'browser', 'tags.runtime');
+  t.equal(event.request?.url, `${ctx.baseUrl}${pathname}?case=${ctx.sid}`, 'request.url');
+  t.match(event.request?.headers?.['User-Agent'], /Chrome/, 'request.headers.User-Agent');
+  t.ok(!record.raw.includes(SECRETS.cookie), 'the envelope contains the value of the browser cookie');
+  t.equal(event.user, undefined, 'event.user');
+  for (const name of ['React', 'Nextjs', 'GlobalHandlers']) {
+    t.ok(event.sdk?.integrations?.includes(name), `sdk.integrations contains ${name}`);
+  }
+  if (router === 'pages') {
+    t.equal(event.contexts?.react?.version, ctx.installed.react, 'contexts.react.version');
+  } else {
+    const reactMajor = ctx.installed.react.split('.')[0];
+    t.match(event.contexts?.react?.version, new RegExp(`^${reactMajor}\\.`), 'contexts.react.version');
+  }
+  t.equal(event.contexts?.browser?.name, 'HeadlessChrome', 'contexts.browser.name');
+  t.equal(record.headers.origin, ctx.baseUrl, 'Origin header of the browser request');
+}
+
+/** At least one in-app frame must point into the application's client bundle. */
+function checkBrowserFrames(t, ctx, event) {
+  const frames = primaryException(event)?.stacktrace?.frames ?? [];
+  const inBundle = frames.filter((f) => f.in_app && (f.filename ?? '').startsWith(`${ctx.baseUrl}/_next/static/`));
+  t.ok(
+    inBundle.length > 0,
+    `no in-app frame points into the client bundle (${ctx.baseUrl}/_next/static/...): ${JSON.stringify(frames.map((f) => f.filename))}`,
+  );
+}
+
+// An error thrown in a React event handler is not caught by React: it reaches
+// `window.onerror`, with React 18 and with React 19.
+const HANDLER_ERROR_MECHANISM = { type: 'auto.browser.global_handlers.onerror', handled: false };
+
+const browserScenarios = [
+  {
+    id: 'ssr-client-entry',
+    title: 'a server-rendered page whose components import the client entry renders',
+    async run(ctx) {
+      const { t, sid } = ctx;
+      t.expectedEvents = 0;
+      const res = await request(ctx, '/ssr');
+      t.equal(res.status, 200, 'response status');
+      t.includes(res.body, 'server rendered', 'HTML');
+      t.includes(res.body, sid, 'HTML');
+      t.includes(res.body, 'capture a message', 'HTML of the client component');
+    },
+  },
+  {
+    id: 'client-handler-throw',
+    title: 'client component throws in an event handler',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/handler', async (page) => {
+        await page.click('#trigger');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/handler');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(exc?.type, 'Error', 'exception type');
+        t.equal(exc?.value, `handler boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism, HANDLER_ERROR_MECHANISM, 'mechanism');
+        checkBrowserFrames(t, ctx, event);
+      });
+    },
+  },
+  {
+    id: 'client-render-boundary',
+    title: "client component throws during render inside the SDK's ErrorBoundary",
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/boundary', async (page) => {
+        await page.click('#trigger');
+        const fallback = await page.waitForSelector('#boundary-fallback');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/boundary');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(exc?.type, 'Error', 'exception type');
+        t.equal(exc?.value, `render boom ${sid}`, 'exception value');
+        // README: handled = props.handled ?? Boolean(props.fallback); the page passes a fallback.
+        t.equal(exc?.mechanism?.type, 'auto.function.react.error_boundary', 'mechanism.type');
+        t.equal(exc?.mechanism?.handled, true, 'mechanism.handled');
+        checkBrowserFrames(t, ctx, event);
+        t.equal(await fallback.getAttribute('data-event-id'), event.event_id, 'eventId passed to the fallback');
+        // The component stack travels as a second, chained exception.
+        t.equal(
+          event.exception?.values?.map((v) => v.type),
+          ['React ErrorBoundary Error', 'Error'],
+          'exception chain',
+        );
+      });
+    },
+  },
+  {
+    id: 'client-render-error-file',
+    title: 'client component throws during render and app/error.tsx reports it',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/render', async (page) => {
+        await page.click('#trigger');
+        await page.waitForSelector('#app-error');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/render');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(exc?.type, 'Error', 'exception type');
+        t.equal(exc?.value, `render boom ${sid}`, 'exception value');
+        // The README's error.js calls captureException(error): a manual
+        // capture, so the event says handled although the page was replaced.
+        t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
+        checkBrowserFrames(t, ctx, event);
+      });
+    },
+  },
+  {
+    id: 'client-render-global-error',
+    title: 'root layout throws during render and app/global-error.tsx reports it',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/message', async (page) => {
+        await page.click('#layout-bomb');
+        await page.waitForSelector('#global-error');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/message');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(exc?.type, 'Error', 'exception type');
+        t.equal(exc?.value, `layout render boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
+        checkBrowserFrames(t, ctx, event);
+      });
+    },
+  },
+  {
+    id: 'client-unhandled-rejection',
+    title: 'unhandled promise rejection in the browser',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/rejection', async (page) => {
+        await page.click('#trigger');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/rejection');
+        const exc = primaryException(event);
+        t.equal(event.level, 'error', 'level');
+        t.equal(exc?.type, 'Error', 'exception type');
+        t.equal(exc?.value, `rejection boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism?.type, 'auto.browser.global_handlers.onunhandledrejection', 'mechanism.type');
+        t.equal(exc?.mechanism?.handled, false, 'mechanism.handled');
+        checkBrowserFrames(t, ctx, event);
+      });
+    },
+  },
+  {
+    id: 'client-capture-message',
+    title: 'captureMessage from a client component',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/message', async (page) => {
+        await page.click('#trigger');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/message');
+        checkNoException(t, event);
+        t.equal(event.message, `client message ${sid}`, 'message');
+        t.equal(event.level, 'warning', 'level');
+        t.equal(event.tags?.feature, 'cart', 'tags.feature');
+      });
+    },
+  },
+  {
+    id: 'client-router-transition',
+    title: 'client navigation leaves a router-transition breadcrumb',
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/client/nav', async (page) => {
+        await page.click('#nav-link');
+        await page.waitForSelector('#nav-target');
+        await page.click('#trigger');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/client/nav/target');
+        t.equal(event.message, `client message ${sid}`, 'message');
+        const nav = (event.breadcrumbs ?? []).filter((c) => c.category === 'navigation');
+        const from = `/client/nav?case=${sid}`;
+        const to = `/client/nav/target?case=${sid}`;
+        // Today one navigation leaves two breadcrumbs where the application
+        // exports `onRouterTransitionStart`: one from that hook (it knows the
+        // navigation type) and one from the SDK's own history.pushState
+        // instrumentation. Without the hook only the second one exists.
+        const expected = ctx.features.instrumentationClient
+          ? [{ from, to, navigationType: 'push' }, { from, to }]
+          : [{ from, to }];
+        t.equal(nav.map((c) => c.data), expected, 'navigation breadcrumbs');
+      });
+    },
+  },
+  {
+    id: 'pages-client-handler-throw',
+    title: 'Pages Router page throws in an event handler',
+    requires: ['instrumentationClient'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      t.expectedEvents = 1;
+      await withPage(ctx, '/pages-client', async (page) => {
+        await page.click('#trigger');
+        const [record] = await sink.waitFor(sid);
+        const event = record.event;
+        checkBrowserEvent(t, ctx, record, '/pages-client', { router: 'pages' });
+        const exc = primaryException(event);
+        t.equal(exc?.value, `pages handler boom ${sid}`, 'exception value');
+        t.equal(exc?.mechanism, HANDLER_ERROR_MECHANISM, 'mechanism');
+        checkBrowserFrames(t, ctx, event);
+      });
+    },
+  },
+  {
+    id: 'rsc-throw-in-browser',
+    title: 'server component error in a browser: the server hook and app/error.tsx each report it',
+    requires: ['onRequestError'],
+    async run(ctx) {
+      const { t, sink, sid } = ctx;
+      // One error, two events today. The server reports the real error. The
+      // browser gets a redacted copy from Next.js (production builds hide the
+      // message), shows app/error.tsx, and the README's error.js reports that
+      // copy as a second, handled event.
+      t.expectedEvents = 2;
+      await withPage(
+        ctx,
+        '/rsc/node/throw',
+        async (page, response) => {
+          t.equal(response.status(), 500, 'response status');
+          await page.waitForSelector('#app-error');
+          const records = await sink.waitFor(sid, 2);
+          const server = records.find((r) => r.event.platform === 'node');
+          const client = records.find((r) => r.event.platform === 'javascript');
+          if (!t.ok(server && client, `expected one event from the server and one from the browser, got platforms ${JSON.stringify(records.map((r) => r.event.platform))}`)) return;
+          checkRequestError(t, ctx, server, {
+            hookRuntime: 'node',
+            message: 'server component boom',
+            path: '/rsc/node/throw',
+            query: `case=${sid}`,
+            routerKind: 'App Router',
+            routePath: '/rsc/node/throw',
+            routeType: 'render',
+            userAgent: /Chrome/,
+          });
+          checkBrowserEvent(t, ctx, client, '/rsc/node/throw');
+          const exc = primaryException(client.event);
+          t.equal(exc?.type, 'Error', 'browser event: exception type');
+          // The redacted message, spelled out (Next.js 15) or as React's
+          // minified error 441 (Next.js 16).
+          t.match(
+            exc?.value,
+            /^(An error occurred in the Server Components render\.|Minified React error #441;)/,
+            'browser event: exception value',
+          );
+          t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'browser event: mechanism');
+        },
+        { waitForHydration: false },
+      );
+    },
+  },
+];
+
+export const scenarios = [
+  ...serverScenarios('node'),
+  ...serverScenarios('edge'),
+  ...middlewareScenarios,
+  ...controlFlowScenarios,
+  ...browserScenarios,
+];
