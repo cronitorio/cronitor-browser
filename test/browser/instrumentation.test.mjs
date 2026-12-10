@@ -128,6 +128,62 @@ test('removeEventListener removes listeners added before init, after init and ac
   assert.deepEqual(calls, ['kept']);
 });
 
+// The DOM registers a listener once for one type and one capture flag, however often it is added.
+test('a listener that is added again is called once: before and after init(), and after a second init()', async (t) => {
+  const ctx = await suite.open(t);
+
+  await ctx.page.evaluate(() => {
+    window.calls = [];
+    window.button = document.getElementById('save');
+    window.listeners = {};
+    for (const name of ['beforeAndAfterInit', 'underBothInits', 'bothPhases', 'throws']) {
+      window.listeners[name] = () => window.calls.push(name);
+    }
+    window.listeners.throws = () => {
+      window.calls.push('throws');
+      throw new Error('listener added twice');
+    };
+    window.button.addEventListener('click', window.listeners.beforeAndAfterInit);
+    window.button.addEventListener('click', window.listeners.bothPhases, true);
+    window.button.addEventListener('click', window.listeners.throws);
+  });
+  await ctx.init();
+  await ctx.page.evaluate(() => {
+    const { button, listeners } = window;
+    button.addEventListener('click', listeners.beforeAndAfterInit);
+    button.addEventListener('click', listeners.underBothInits);
+    // The other phase is a registration of its own.
+    button.addEventListener('click', listeners.bothPhases, { capture: false });
+    button.addEventListener('click', listeners.throws);
+  });
+  await ctx.init();
+  const calls = await ctx.page.evaluate(() => {
+    const { button, listeners } = window;
+    button.addEventListener('click', listeners.beforeAndAfterInit);
+    button.addEventListener('click', listeners.underBothInits);
+    button.addEventListener('click', listeners.bothPhases, { capture: true });
+    button.addEventListener('click', listeners.throws);
+    button.click();
+    return window.calls.splice(0).sort();
+  });
+  assert.deepEqual(calls, ['beforeAndAfterInit', 'bothPhases', 'bothPhases', 'throws', 'underBothInits']);
+
+  // One call, so one event, and it is reported as the error of a listener.
+  const events = await ctx.settle();
+  assert.equal(events.length, 1);
+  assert.equal(primaryException(events[0]).value, 'listener added twice');
+  assert.equal(primaryException(events[0]).mechanism.type, 'auto.browser.browserapierrors.addEventListener');
+
+  const callsAfterRemoval = await ctx.page.evaluate(() => {
+    const { button, listeners } = window;
+    for (const listener of Object.values(listeners)) button.removeEventListener('click', listener);
+    button.removeEventListener('click', listeners.bothPhases, true);
+    button.click();
+    return window.calls;
+  });
+  assert.deepEqual(callsAfterRemoval, []);
+});
+
 test('fetch and XMLHttpRequest give the application the same results as before', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();

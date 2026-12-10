@@ -285,6 +285,7 @@ export function installHandlers(hooks: HandlerHooks): {
     ) {
       if (active && typeof listener === 'function' && !wrappedFlag.has(listener)) {
         let wrapped = wrappedListeners.get(listener);
+        let set = etState.allWrappers.get(listener);
         if (!wrapped) {
           wrapped = wrapCallback(listener, {
             type: 'auto.browser.browserapierrors.addEventListener',
@@ -292,12 +293,23 @@ export function installHandlers(hooks: HandlerHooks): {
             data: { event: type, handler: listener.name || '<anonymous>' },
           });
           wrappedListeners.set(listener, wrapped);
-          let set = etState.allWrappers.get(listener);
           if (!set) {
             set = new Set<Function>();
             etState.allWrappers.set(listener, set);
           }
           set.add(wrapped);
+        }
+        // The DOM registers a listener once for one type and one capture flag. The listener
+        // may be registered already, as itself (before init()) or through the wrapper of an
+        // earlier init(). The browser cannot know that these are the same listener, so
+        // this registration replaces the earlier one.
+        try {
+          nativeRemoveEventListener.call(this, type, listener, options);
+          for (const other of set || []) {
+            if (other !== wrapped) nativeRemoveEventListener.call(this, type, other as EventListener, options);
+          }
+        } catch {
+          // not an EventTarget: the call below throws what the application expects
         }
         return delegateAdd.call(this, type, wrapped as EventListener, options);
       }
