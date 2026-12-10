@@ -257,7 +257,8 @@ export class CronitorClient {
   public readonly enabled: boolean;
   public readonly credentials: ResolvedCredentials | null;
   public readonly scope = new Scope();
-  private activeScope: Scope | null = null;
+  /** The scopes of the `withScope` callbacks that are running, the innermost last. */
+  private scopeStack: Scope[] = [];
   private transport: BrowserTransport | null = null;
   private lastEvent: CronitorEvent | null = null;
   private _lastEventId: string | null = null;
@@ -367,18 +368,19 @@ export class CronitorClient {
     );
   }
 
-  private currentScope(): Scope {
-    return this.activeScope || this.scope;
+  /** The scope that setters and captures act on: the one of the innermost `withScope` callback. */
+  public currentScope(): Scope {
+    return this.scopeStack[this.scopeStack.length - 1] || this.scope;
   }
 
   public withScope<T>(callback: (scope: Scope) => T): T {
-    const parent = this.currentScope();
-    const forked = parent.clone();
-    this.activeScope = forked;
+    const depth = this.scopeStack.length;
+    const forked = this.currentScope().clone();
+    this.scopeStack.push(forked);
     try {
       return callback(forked);
     } finally {
-      this.activeScope = parent === this.scope ? null : parent;
+      this.scopeStack.length = depth;
     }
   }
 
@@ -414,7 +416,9 @@ export class CronitorClient {
       }
     }
     if (!finalCrumb) return;
-    this.currentScope().addBreadcrumb(finalCrumb, maxBreadcrumbs);
+    // A breadcrumb says what happened on the page. It is kept after a `withScope` callback
+    // returned, so it goes to the base scope as well as to the scopes of running callbacks.
+    for (const scope of [this.scope, ...this.scopeStack]) scope.addBreadcrumb(finalCrumb, maxBreadcrumbs);
   }
 
   public lastEventId(): string | null {

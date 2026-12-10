@@ -152,6 +152,71 @@ test('withScope nests, and restores the scope when the callback throws', async (
   assert.equal('tags' in afterThrow, false);
 });
 
+test('the top-level setters act on the scope of withScope while its callback runs', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(() => {
+    const C = window.Cronitor;
+    C.setTag('app', 'shop');
+    C.withScope(() => {
+      C.setTag('step', 'payment');
+      C.setTags({ plan: 'pro' });
+      C.setUser({ id: 'inner' });
+      C.setContext('payment', { provider: 'acme' });
+      C.setExtra('amount', 12);
+      C.setExtras({ currency: 'EUR' });
+      C.withScope(() => {
+        C.setTag('step', 'confirm');
+        C.captureMessage('nested');
+      });
+      C.captureMessage('inside');
+    });
+    C.captureMessage('after');
+    C.setTag('later', 'yes');
+    C.captureMessage('later');
+  });
+  const { nested, inside, after, later } = byText(await ctx.settle());
+
+  assert.deepEqual(inside.tags, { app: 'shop', step: 'payment', plan: 'pro' });
+  assert.deepEqual(inside.user, { id: 'inner' });
+  assert.deepEqual(inside.contexts.payment, { provider: 'acme' });
+  assert.deepEqual(inside.extra, { amount: 12, currency: 'EUR' });
+  assert.deepEqual(nested.tags, { app: 'shop', step: 'confirm', plan: 'pro' });
+
+  assert.deepEqual(after.tags, { app: 'shop' });
+  for (const key of ['user', 'extra']) assert.equal(key in after, false, key);
+  assert.equal(after.contexts.payment, undefined);
+  assert.deepEqual(later.tags, { app: 'shop', later: 'yes' });
+});
+
+test('a breadcrumb recorded while a withScope callback runs is kept for later events', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(() => {
+    const C = window.Cronitor;
+    C.addBreadcrumb({ message: 'before' });
+    C.withScope((scope) => {
+      console.log('logged in the callback');
+      C.withScope(() => {
+        C.addBreadcrumb({ message: 'added in a nested callback' });
+        C.captureMessage('nested');
+      });
+      // A breadcrumb put on the scope object itself belongs to that scope only.
+      scope.addBreadcrumb({ message: 'on the scope object' }, 100);
+      C.captureMessage('inside');
+    });
+    C.captureMessage('after');
+  });
+  const { nested, inside, after } = byText(await ctx.settle());
+
+  const trail = ['before', 'logged in the callback', 'added in a nested callback'];
+  assert.deepEqual(nested.breadcrumbs.map((b) => b.message), trail);
+  assert.deepEqual(inside.breadcrumbs.map((b) => b.message), [...trail, 'on the scope object']);
+  assert.deepEqual(after.breadcrumbs.map((b) => b.message), trail);
+});
+
 test('extra values that JSON cannot express are made safe', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init();
