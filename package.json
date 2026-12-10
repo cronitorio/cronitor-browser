@@ -1,0 +1,104 @@
+{
+  "name": "cronitor-browser",
+  "version": "0.1.0",
+  "description": "Cronitor browser error-tracking SDK with React, Next.js, and debug ID support",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./react": {
+      "import": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.mjs"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
+    },
+    "./nextjs": {
+      "import": {
+        "types": "./dist/nextjs.d.ts",
+        "default": "./dist/nextjs.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs.d.cts",
+        "default": "./dist/nextjs.cjs"
+      }
+    },
+    "./nextjs/server": {
+      "import": {
+        "types": "./dist/nextjs-server.d.ts",
+        "default": "./dist/nextjs-server.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs-server.d.cts",
+        "default": "./dist/nextjs-server.cjs"
+      }
+    },
+    "./debug-ids": {
+      "import": {
+        "types": "./dist/debug-ids.d.ts",
+        "default": "./dist/debug-ids.mjs"
+      },
+      "require": {
+        "types": "./dist/debug-ids.d.cts",
+        "default": "./dist/debug-ids.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "peerDependencies": {
+    "next": ">=14",
+    "react": ">=16.8"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "test": "node scripts/run-tests.mjs",
+    "test:browser": "node scripts/run-suite.mjs browser",
+    "test:react": "node scripts/run-suite.mjs react",
+    "test:package": "node scripts/run-suite.mjs package",
+    "test:nextjs": "node scripts/test-nextjs.mjs",
+    "size": "node scripts/build.mjs --size"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "5.9.3"
+  }
+}
