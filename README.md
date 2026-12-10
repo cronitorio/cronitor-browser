@@ -74,6 +74,8 @@ createRoot(document.getElementById('root'), {
 
 ### Next.js (App Router)
 
+The setup below is for Next.js 15.3 and later. What differs on older versions is in [Supported Next.js versions](#supported-nextjs-versions).
+
 `instrumentation-client.js`:
 
 ```js
@@ -88,7 +90,7 @@ Cronitor.init({
 export const onRouterTransitionStart = Cronitor.onRouterTransitionStart;
 ```
 
-`instrumentation.js` (works on both `nodejs` and `edge` runtimes — `cronitor-browser/nextjs/server` uses `fetch` only with no Node built-ins):
+`instrumentation.js` (for both the `nodejs` and the `edge` runtime: `cronitor-browser/nextjs/server` sends with `fetch` and imports no Node.js module):
 
 ```js
 import * as Cronitor from 'cronitor-browser/nextjs/server';
@@ -103,6 +105,8 @@ export function register() {
 
 export const onRequestError = Cronitor.onRequestError;
 ```
+
+In TypeScript the hook has the type Next.js documents: `export const onRequestError: Instrumentation.onRequestError = Cronitor.onRequestError;`. It reports errors thrown by App Router route handlers, Server Components, Server Actions, Pages Router API routes, `getServerSideProps` and `middleware.js`, as unhandled events with the request (method, URL, filtered headers) and the route. `notFound()` and `redirect()` are not errors and are not reported.
 
 `app/error.js` and `app/global-error.js`:
 
@@ -120,6 +124,43 @@ export default function Error({ error }) {
 ```
 
 When a Server Component or a Server Action throws, the server reports the error through `onRequestError`, and Next.js hands the browser a copy of it: an error with a `digest` and, in a production build, a placeholder message and no stack. `cronitor-browser/nextjs` does not send that copy, whether it comes from `app/error.js`, from an `ErrorBoundary` or from an unhandled rejection, so one error is one event. On Next.js 14, which has no `onRequestError`, the copy is the only report of the error and is sent.
+
+#### Supported Next.js versions
+
+Tested with real applications (`next build` and `next start`) on Next.js 14.2, 15.5 and 16.5, on the Node.js and the Edge runtime (`scripts/test-nextjs.mjs`).
+
+| | Next.js 14 | Next.js 15 | Next.js 16 |
+|---|---|---|---|
+| `instrumentation.js` is loaded | only with `experimental.instrumentationHook: true` in `next.config.js` | yes | yes |
+| `onRequestError` (automatic server errors) | no: Next.js 14 has no such hook | yes | yes |
+| `instrumentation-client.js` (browser init, `onRouterTransitionStart`) | no | from 15.3 | yes |
+| A scope per request on the Edge runtime without `withScope` | no | yes | yes |
+| Navigation breadcrumbs | from the browser history | with the navigation type from 15.3 | with the navigation type |
+
+**Next.js 14** works with these limits:
+
+- The server reports only what you capture yourself (`captureException`, `captureMessage`) and, on the Node.js runtime, uncaught exceptions. An error thrown by a route handler, a Server Component or a Server Action is not reported by the server: catch it and call `captureException` where you can. For a Server Component or Server Action error the browser reports the copy that Next.js gives it (see above).
+- `instrumentation.js` needs `experimental: { instrumentationHook: true }` and exports `register()` only.
+- There is no `instrumentation-client.js` (also not on 15.0 to 15.2). Initialise the browser SDK in a client component that the root layout renders:
+
+  ```jsx
+  'use client';
+  import * as Cronitor from 'cronitor-browser/nextjs';
+
+  if (typeof window !== 'undefined') {
+    Cronitor.init({ ingestKey: process.env.NEXT_PUBLIC_CRONITOR_INGEST_KEY });
+  }
+
+  export function CronitorInit() {
+    return null;
+  }
+  ```
+
+**All versions:**
+
+- An event from your own `captureException` or `captureMessage` call on the server has no request data (no URL, headers or route): the SDK does not know the request there. `onRequestError` events have it.
+- Under `next start`, an error thrown by a route handler or API route on the Edge runtime is reported by the Node.js copy of `onRequestError`. The event says `runtime: nodejs`, Next.js names the build entry as the route (`/api/edge/throw/route`), and the router as `Pages Router`. Server Components, Server Actions, `getServerSideProps` and `middleware.js` on the Edge runtime are reported from the Edge runtime.
+- Next.js 16 replaces `middleware.js` with `proxy.js` on the Node.js runtime. Next.js 16.5 does not call `onRequestError` when `proxy.js` throws, so that error is not reported; catch it in the file and call `captureException`. A `middleware.js` on the Edge runtime is reported on 15 and 16.
 
 #### Which entry to import
 
@@ -156,7 +197,7 @@ export async function GET() {
   On a runtime that has no `AsyncLocalStorage` at all, `withScope` covers the synchronous part of its callback only; pass the data with the capture call there.
 
 - **Repeated errors.** On the server every failing request produces its own event, also when the error is the same as the one before. One error object is reported once: if a handler passes an error to `captureException` and throws it again, `onRequestError` does not send it a second time. `dedupe: false` turns this off.
-- Under `next start`, an error thrown by an Edge route handler is reported by the Node.js copy of the SDK (see below). That copy does not see what the handler set in the Edge runtime: the event carries the process-wide data only.
+- Under `next start`, an error thrown by an Edge route handler is reported by the Node.js copy of the SDK (see [Supported Next.js versions](#supported-nextjs-versions)). That copy does not see what the handler set in the Edge runtime: the event carries the process-wide data only.
 
 #### Delivery and response time on the server
 
@@ -203,6 +244,7 @@ Unhandled promise rejections are not reported. Next.js logs them and goes on (ma
 | `captureConsoleErrors` | `boolean` | `false` | Also capture `console.error(...)` calls as events (breadcrumbs are always recorded). |
 | `httpClientErrors` | `boolean` | `false` | Capture 5xx `fetch`/`XMLHttpRequest` responses as events. |
 | `transport` | `(req) => Response \| Promise<...>` | — | Custom transport function for tests or custom runtimes. |
+| `captureUncaughtExceptions` | `boolean` | `true` | `cronitor-browser/nextjs/server` on the Node.js runtime only: report exceptions that nothing caught (see the Next.js section). |
 
 ### Flushing and closing
 
