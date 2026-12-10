@@ -276,6 +276,8 @@ export class CronitorClient {
   private nativeWarn: (...args: unknown[]) => void;
   private nativeSetTimeout: typeof setTimeout;
   private hookTimeoutMs: number;
+  /** The share of events that is sent: `options.sampleRate` when it is valid, otherwise all. */
+  private sampleRate = 1;
 
   constructor(
     options: CronitorBrowserOptions,
@@ -293,6 +295,19 @@ export class CronitorClient {
       this.enabled = false;
       this.credentials = null;
       return;
+    }
+
+    // The value often comes from an environment variable, so a string that holds a number counts.
+    const rawRate: unknown = options.sampleRate;
+    if (rawRate !== undefined && rawRate !== null) {
+      const rate = typeof rawRate === 'string' && rawRate.trim() ? Number(rawRate) : rawRate;
+      if (typeof rate === 'number' && rate >= 0 && rate <= 1) {
+        this.sampleRate = rate;
+      } else {
+        this.nativeWarn(
+          `[cronitor-browser] sampleRate must be a number between 0 and 1, not ${safeString(rawRate)}. Every event is sent.`,
+        );
+      }
     }
 
     const sdkName = config.sdkName || SDK_NAME;
@@ -553,8 +568,8 @@ export class CronitorClient {
   }
 
   private _processAndSend(event: CronitorEvent, hint: EventHint): string | null {
-    const sampleRate = this.options.sampleRate;
-    if (typeof sampleRate === 'number' && sampleRate < 1) {
+    const sampleRate = this.sampleRate;
+    if (sampleRate < 1) {
       if (sampleRate <= 0 || Math.random() >= sampleRate) {
         if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by sampleRate.');
         return null;

@@ -128,7 +128,7 @@ export default function Error({ error }) {
 | `dsn` | `string` | — | Alternative to `ingestKey`/`ingestUrl`, e.g. `https://<32-hex-key>@cronitor.link/1`. |
 | `release` | `string` | — | Release identifier attached to every event. |
 | `environment` | `string` | `'production'` | Deployment environment. |
-| `sampleRate` | `number` | `1` | Fraction of events to send (`0` to `1`). |
+| `sampleRate` | `number` | `1` | Fraction of events to send (`0` to `1`). A string that holds such a number counts. Any other value is ignored with one warning, and every event is sent. |
 | `beforeSend` | `(event, hint) => event \| null \| Promise<...>` | — | Inspect, modify, or drop (`null`) events before sending. What the hook does while it runs (console calls, `fetch`/XHR requests, `addBreadcrumb`) is not recorded. |
 | `beforeBreadcrumb` | `(crumb, hint?) => crumb \| null` | — | Inspect, modify, or drop breadcrumbs before recording. What the hook does while it runs (console calls, `fetch`/XHR requests, `addBreadcrumb`) is not recorded and does not call the hook again. |
 | `ignoreErrors` | `Array<string \| RegExp>` | `[]` | Drop events whose message or `"Type: value"` matches any pattern. |
