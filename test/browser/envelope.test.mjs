@@ -84,8 +84,9 @@ test('event carries platform, sdk, environment, request and browser contexts', a
   ]);
 
   const userAgent = await page.evaluate(() => navigator.userAgent);
-  assert.equal(event.request.url, page.url());
-  assert.ok(event.request.url.endsWith('/?tab=billing#invoices'));
+  // Without sendDefaultPii the query keeps its names and loses its values; the fragment stays.
+  assert.equal(event.request.url, page.url().replace('?tab=billing', '?tab=[Filtered]'));
+  assert.ok(event.request.url.endsWith('/?tab=[Filtered]#invoices'));
   assert.deepEqual(event.request.headers, { 'User-Agent': userAgent });
   assert.equal(event.request.method, undefined);
   assert.equal(event.request.cookies, undefined);
@@ -131,34 +132,48 @@ test('sends the referrer of the page as a Referer header', async (t) => {
   await flush();
 
   const [event] = sink.events;
-  assert.equal(event.request.url, `${site.url}/?from=link`);
+  assert.equal(event.request.url, `${site.url}/?from=[Filtered]`);
   assert.equal(event.request.headers.Referer, referrer);
 });
 
-test('the Referer header is sent without the values of sensitive query parameters', async (t) => {
+async function openAfterResetPage(t, options) {
   const { page, sink, site, init, flush } = await suite.open(t, {
     path: '/?reset_token=RESETSECRET&plan=pro&api%5Fkey=KEYSECRET&sid',
   });
   await page.evaluate(() => {
     const link = document.createElement('a');
-    link.href = '/?from=reset';
+    link.href = '/?email=PAGEVALUE%40example.com&page=2#results?tab=a';
     link.id = 'next-page';
     link.textContent = 'next';
     document.body.appendChild(link);
   });
-  await Promise.all([page.waitForURL(`${site.url}/?from=reset`), page.click('#next-page')]);
+  await Promise.all([page.waitForURL(/email=PAGEVALUE/), page.click('#next-page')]);
   await page.waitForFunction(() => Boolean(window.Cronitor));
   assert.match(await page.evaluate(() => document.referrer), /reset_token=RESETSECRET/);
-  await init();
+  await init(options);
 
   await page.evaluate(() => window.Cronitor.captureMessage('after the reset page'));
   await flush();
+  return { envelope: sink.envelopes[0], site };
+}
 
-  const [envelope] = sink.envelopes;
+test('without sendDefaultPii no query value of the page URL or the Referer leaves the page', async (t) => {
+  const { envelope, site } = await openAfterResetPage(t);
+  assert.equal(
+    envelope.event.request.headers.Referer,
+    `${site.url}/?reset_token=[Filtered]&plan=[Filtered]&api%5Fkey=[Filtered]&sid`,
+  );
+  assert.equal(envelope.event.request.url, `${site.url}/?email=[Filtered]&page=[Filtered]#results?tab=a`);
+  assert.doesNotMatch(envelope.raw.toString('utf8'), /RESETSECRET|KEYSECRET|plan=pro|PAGEVALUE|page=2/);
+});
+
+test('with sendDefaultPii the Referer and the page URL keep their query values except sensitive ones', async (t) => {
+  const { envelope, site } = await openAfterResetPage(t, { sendDefaultPii: true });
   assert.equal(
     envelope.event.request.headers.Referer,
     `${site.url}/?reset_token=[Filtered]&plan=pro&api%5Fkey=[Filtered]&sid`,
   );
+  assert.equal(envelope.event.request.url, `${site.url}/?email=PAGEVALUE%40example.com&page=2#results?tab=a`);
   assert.doesNotMatch(envelope.raw.toString('utf8'), /RESETSECRET|KEYSECRET/);
 });
 

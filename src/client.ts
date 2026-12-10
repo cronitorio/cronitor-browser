@@ -556,7 +556,7 @@ export class CronitorClient {
     if (this.options.release) event.release = this.options.release;
     if (hint?.logger) event.logger = hint.logger;
 
-    const req = hint?.request || collectRequestInfo();
+    const req = hint?.request || collectRequestInfo(this.options.sendDefaultPii === true);
     if (req) event.request = req;
 
     if (scope.transaction) event.transaction = scope.transaction;

@@ -102,3 +102,42 @@ describe('tags without a value', () => {
     assert.deepEqual(events[0].tags, { plan: 'pro', beta: 'false' });
   });
 });
+
+describe('sendDefaultPii', () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, document: g.document };
+  function onPage(run: () => void): void {
+    g.location = { href: 'https://app.example.com/search?email=a%40b.example&token=T&flag#top' };
+    g.document = { referrer: 'https://app.example.com/login?next=%2Fsearch' };
+    try {
+      run();
+    } finally {
+      g.location = saved.location;
+      g.document = saved.document;
+    }
+  }
+
+  it('is off by default: no query value of the page URL or the Referer is sent', () => {
+    for (const options of [{}, { sendDefaultPii: false }, { sendDefaultPii: undefined }]) {
+      const { client, events } = makeClient(options);
+      onPage(() => client.captureMessage('page'));
+      assert.equal(events[0].request?.url, 'https://app.example.com/search?email=[Filtered]&token=[Filtered]&flag#top');
+      assert.equal(events[0].request?.headers?.Referer, 'https://app.example.com/login?next=[Filtered]');
+    }
+  });
+
+  it('with true, query values are sent, except those of sensitive names', () => {
+    const { client, events } = makeClient({ sendDefaultPii: true });
+    onPage(() => client.captureMessage('page'));
+    assert.equal(events[0].request?.url, 'https://app.example.com/search?email=a%40b.example&token=[Filtered]&flag#top');
+    assert.equal(events[0].request?.headers?.Referer, 'https://app.example.com/login?next=%2Fsearch');
+  });
+
+  it('only true turns it on', () => {
+    for (const value of ['true', 1, 'yes']) {
+      const { client, events } = makeClient({ sendDefaultPii: value });
+      onPage(() => client.captureMessage('page'));
+      assert.equal(events[0].request?.url, 'https://app.example.com/search?email=[Filtered]&token=[Filtered]&flag#top');
+    }
+  });
+});

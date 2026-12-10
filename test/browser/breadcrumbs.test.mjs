@@ -195,7 +195,7 @@ test('history and hash changes become navigation breadcrumbs', async (t) => {
       { from: '/orders?page=3', to: '/orders?page=3#details' },
     ],
   );
-  assert.equal(event.request.url, `${ctx.site.url}/orders?page=3#details`);
+  assert.equal(event.request.url, `${ctx.site.url}/orders?page=[Filtered]#details`);
 });
 
 test('addBreadcrumb records what the application passes and stamps the time', async (t) => {

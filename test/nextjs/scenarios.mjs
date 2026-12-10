@@ -781,7 +781,7 @@ const middlewareScenarios = [
  * that a late duplicate event would still reach the sink before the page
  * closes.
  */
-async function withPage(ctx, pathname, fn, { waitForHydration = true } = {}) {
+async function withPage(ctx, pathname, fn, { waitForHydration = true, fragment = '' } = {}) {
   const browser = await ctx.browser();
   const context = await browser.newContext();
   await context.addCookies([{ name: 'session', value: SECRETS.cookie, url: ctx.baseUrl }]);
@@ -791,7 +791,7 @@ async function withPage(ctx, pathname, fn, { waitForHydration = true } = {}) {
   page.on('console', (msg) => consoleLines.push(`[${msg.type()}] ${msg.text()}`));
   page.on('pageerror', (err) => consoleLines.push(`[pageerror] ${err.message}`));
   try {
-    const response = await page.goto(`${ctx.baseUrl}${pathname}?case=${ctx.sid}`);
+    const response = await page.goto(`${ctx.baseUrl}${pathname}?case=${ctx.sid}${fragment}`);
     if (waitForHydration) await page.waitForSelector('html[data-hydrated="true"]', { state: 'attached' });
     const result = await fn(page, response, consoleLines);
     await page.waitForLoadState('networkidle');
@@ -809,13 +809,14 @@ async function withPage(ctx, pathname, fn, { waitForHydration = true } = {}) {
  * page runs on: the App Router uses the React build that ships inside Next.js,
  * the Pages Router uses the installed `react` package.
  */
-function checkBrowserEvent(t, ctx, record, pathname, { router = 'app' } = {}) {
+function checkBrowserEvent(t, ctx, record, pathname, { router = 'app', fragment = '' } = {}) {
   const event = record.event;
   checkEnvelope(t, record);
   checkCommon(t, ctx, event);
   t.equal(event.platform, 'javascript', 'platform');
   t.equal(event.tags?.runtime, 'browser', 'tags.runtime');
-  t.equal(event.request?.url, `${ctx.baseUrl}${pathname}?case=${ctx.sid}`, 'request.url');
+  // Without sendDefaultPii the query keeps its names and loses its values.
+  t.equal(event.request?.url, `${ctx.baseUrl}${pathname}?case=[Filtered]${fragment}`, 'request.url');
   t.match(event.request?.headers?.['User-Agent'], /Chrome/, 'request.headers.User-Agent');
   t.ok(!record.raw.includes(SECRETS.cookie), 'the envelope contains the value of the browser cookie');
   t.equal(event.user, undefined, 'event.user');
@@ -1083,13 +1084,16 @@ const browserScenarios = [
             return;
           }
           // Next.js 14 has no `onRequestError`: the copy is the only report.
-          checkBrowserEvent(t, ctx, record, '/rsc/node/throw');
+          checkBrowserEvent(t, ctx, record, '/rsc/node/throw', { fragment: `#${sid}` });
           const exc = primaryException(record.event);
           t.equal(exc?.type, 'Error', 'exception type');
           t.match(exc?.value, /^An error occurred in the Server Components render\./, 'exception value');
           t.equal(exc?.mechanism, { type: 'generic', handled: true }, 'mechanism');
         },
-        { waitForHydration: false },
+        // A production build replaces the message of the copy, and the query
+        // value is not sent (sendDefaultPii is off). The fragment, which the
+        // SDK sends as it is, carries the scenario id to the sink.
+        { waitForHydration: false, fragment: `#${ctx.sid}` },
       );
     },
   },
