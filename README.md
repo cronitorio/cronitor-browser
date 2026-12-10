@@ -243,8 +243,24 @@ Unhandled promise rejections are not reported. Next.js logs them and goes on (ma
 | `debug` | `boolean` | `false` | Log internal SDK diagnostics to the console. |
 | `captureConsoleErrors` | `boolean` | `false` | Also capture `console.error(...)` calls as events (breadcrumbs are always recorded). |
 | `httpClientErrors` | `boolean` | `false` | Capture 5xx `fetch`/`XMLHttpRequest` responses as events. |
+| `sendDefaultPii` | `boolean` | `false` | Send query-string values in URLs (see [Privacy](#privacy)). In this version it controls query values only. Only `true` turns it on. Browser entries and `cronitor-browser/nextjs/server`. |
 | `transport` | `(req) => Response \| Promise<...>` | — | Custom transport function for tests or custom runtimes. |
 | `captureUncaughtExceptions` | `boolean` | `true` | `cronitor-browser/nextjs/server` on the Node.js runtime only: report exceptions that nothing caught (see the Next.js section). |
+
+### Privacy
+
+Without `sendDefaultPii`, no query-string value leaves the page or the server. In every URL the SDK sends, each query parameter keeps its name and its value becomes `[Filtered]`; a parameter without a value stays as it is:
+
+```text
+https://shop.example/search?email=ada%40example.com&page=2&flag#results
+https://shop.example/search?email=[Filtered]&page=[Filtered]&flag#results
+```
+
+This applies to the page URL (`request.url`) and the `Referer` header of browser events, navigation breadcrumbs (also the one from `onRouterTransitionStart`), `fetch` and XHR breadcrumbs, the request URL of `httpClientErrors` events, and in `cronitor-browser/nextjs/server` to the request URL, `query_string`, `contexts.nextjs.request_path`, the `Referer` and other URL-valued request headers. The `next-router-state-tree` header, which holds the search params of the page, is sent as `[Filtered]`. The path and the `#fragment` are sent as they are. URLs in stack frames (script files) are not changed, and neither is what you pass yourself (`addBreadcrumb`, the `request` of a capture hint, tags, extra).
+
+`sendDefaultPii: true` sends the query values, except those of parameters whose name looks sensitive (`token`, `password`, `secret`, `session`, `auth`, `key`, `sid`, `csrf` and similar), which stay `[Filtered]`. In this version the option changes nothing else.
+
+The SDK does not collect cookies, input values or storage in the browser. On the server it does not send the client IP or forwarding headers, and it filters headers with sensitive names such as `Authorization` and `Cookie`.
 
 ### Flushing and closing
 
