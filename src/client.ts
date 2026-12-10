@@ -252,6 +252,9 @@ export function buildExceptionValues(
   return values;
 }
 
+/** How long an async `beforeSend` may take, the same as one request to the ingest host. */
+const HOOK_TIMEOUT_MS = 30_000;
+
 export class CronitorClient {
   public readonly options: CronitorBrowserOptions;
   public readonly enabled: boolean;
@@ -272,12 +275,14 @@ export class CronitorClient {
   private extraContextProviders: Array<() => Record<string, Record<string, unknown>>> = [];
   private nativeWarn: (...args: unknown[]) => void;
   private nativeSetTimeout: typeof setTimeout;
+  private hookTimeoutMs: number;
 
   constructor(
     options: CronitorBrowserOptions,
-    config: { installBrowserHooks?: boolean; sdkName?: string } = {},
+    config: { installBrowserHooks?: boolean; sdkName?: string; hookTimeoutMs?: number } = {},
   ) {
     this.options = options;
+    this.hookTimeoutMs = config.hookTimeoutMs || HOOK_TIMEOUT_MS;
     this.nativeWarn =
       typeof console !== 'undefined' && typeof console.warn === 'function'
         ? console.warn.bind(console)
@@ -579,7 +584,7 @@ export class CronitorClient {
 
       if (modified && typeof (modified as Promise<CronitorEvent | null>).then === 'function') {
         this._lastEventId = event.event_id;
-        const pending = (modified as Promise<CronitorEvent | null>)
+        const pending = this._withDeadline(modified as Promise<CronitorEvent | null>)
           .then((resolved) => {
             if (!resolved) return;
             this.lastEvent = resolved;
@@ -613,6 +618,21 @@ export class CronitorClient {
       this.pendingTasks.add(tracked);
     }
     return event.event_id;
+  }
+
+  /**
+   * An async `beforeSend` that never settles would keep `flush()` and `close()` waiting for
+   * ever. After the deadline its event is dropped.
+   */
+  private _withDeadline<T>(hook: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = this.nativeSetTimeout(
+        () => reject(new Error(`beforeSend did not settle within ${this.hookTimeoutMs} ms; event dropped`)),
+        this.hookTimeoutMs,
+      );
+      const done = () => clearTimeout(timer);
+      hook.then(resolve, reject).then(done, done);
+    });
   }
 
   public async flush(timeoutMs?: number): Promise<boolean> {

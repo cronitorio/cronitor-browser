@@ -145,7 +145,7 @@ export default function Error({ error }) {
 
 ### Flushing and closing
 
-- `flush()` / `flush(0)` / `flush(undefined)` waits for all pending deliveries with no flush-level timeout and resolves `true` once drained (`true` immediately when idle). Each transport `fetch` request enforces a 30-second abort deadline (counted as a failed delivery on timeout), so `flush()` and `close()` always settle in bounded time even if the ingest endpoint hangs.
+- `flush()` / `flush(0)` / `flush(undefined)` waits for all pending deliveries with no flush-level timeout and resolves `true` once drained (`true` immediately when idle). Each transport `fetch` request enforces a 30-second abort deadline (counted as a failed delivery on timeout), so `flush()` and `close()` always settle in bounded time even if the ingest endpoint hangs. An async `beforeSend` has the same 30 seconds: when its promise has not settled by then, its event is dropped (with a warning under `debug: true`) and `flush()` goes on.
 - `flush(timeoutMs)` with `timeoutMs > 0` resolves `true` if drained in time, or `false` if the timeout elapses first.
 - `close(timeoutMs?)` synchronously tears down global hooks and flushes pending deliveries with the same timeout semantics.
 
