@@ -10,7 +10,7 @@ export const onRequestError = Cronitor.onRequestError;
 
 const request: NextRequestInfo = { path: '/orders?page=2', method: 'GET', headers: { accept: ['a', 'b'] } };
 const context: NextRequestErrorContext = { routerKind: 'App Router', routePath: '/orders', routeType: 'render' };
-export const reported: Promise<boolean> = Cronitor.onRequestError(new Error('typed'), request, context);
+export const reported: Promise<void> = Cronitor.onRequestError(new Error('typed'), request, context);
 export const eventId: string | null = Cronitor.captureMessage('typed', 'warning');
 
 // @ts-expect-error the context is required

@@ -87,6 +87,7 @@
     "test:browser": "node scripts/run-suite.mjs browser",
     "test:react": "node scripts/run-suite.mjs react",
     "test:package": "node scripts/run-suite.mjs package",
+    "test:nextjs": "node scripts/test-nextjs.mjs",
     "size": "node scripts/build.mjs --size"
   },
   "devDependencies": {
