@@ -1,0 +1,259 @@
+// The browser APIs the SDK wraps must keep behaving as the application expects, and must be
+// handed back when the SDK is closed.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { useBrowser } from './harness.mjs';
+
+const suite = useBrowser({
+  routes: {
+    '/api/ok': (req, res) => {
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+    },
+  },
+});
+
+test('timers keep their arguments, their ids and clearTimeout', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const result = await ctx.page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const log = [];
+        const cancelled = setTimeout(() => log.push('cancelled timer ran'), 0);
+        clearTimeout(cancelled);
+        let ticks = 0;
+        const interval = setInterval(
+          (label) => {
+            ticks += 1;
+            log.push(`${label} ${ticks}`);
+            if (ticks === 2) clearInterval(interval);
+          },
+          1,
+          'tick',
+        );
+        setTimeout(
+          (a, b) => {
+            log.push(`args ${a} ${b}`);
+            requestAnimationFrame((time) => {
+              log.push(`frame ${typeof time}`);
+              setTimeout(() => resolve({ log, idType: typeof cancelled }), 20);
+            });
+          },
+          5,
+          'x',
+          'y',
+        );
+      }),
+  );
+
+  assert.equal(result.idType, 'number');
+  assert.deepEqual(result.log.sort(), ['args x y', 'frame number', 'tick 1', 'tick 2']);
+  assert.deepEqual(await ctx.settle(), []);
+});
+
+test('event listeners keep this, the event, options and handleEvent objects', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const log = await ctx.page.evaluate(() => {
+    const out = [];
+    const button = document.getElementById('save');
+    button.addEventListener('click', function (event) {
+      out.push(`function: this=${this.id} type=${event.type}`);
+    });
+    button.addEventListener('click', {
+      name: 'object listener',
+      handleEvent(event) {
+        out.push(`${this.name}: type=${event.type}`);
+      },
+    });
+    button.addEventListener('click', () => out.push('once'), { once: true });
+    const twice = () => out.push('added twice, runs once');
+    button.addEventListener('click', twice);
+    button.addEventListener('click', twice);
+    document.body.addEventListener('click', () => out.push('capture phase'), true);
+    button.click();
+    button.click();
+    return out;
+  });
+
+  assert.deepEqual(log, [
+    'capture phase',
+    'function: this=save type=click',
+    'object listener: type=click',
+    'once',
+    'added twice, runs once',
+    'capture phase',
+    'function: this=save type=click',
+    'object listener: type=click',
+    'added twice, runs once',
+  ]);
+});
+
+test('removeEventListener removes listeners added before init, after init and across re-init', async (t) => {
+  const ctx = await suite.open(t);
+
+  await ctx.page.evaluate(() => {
+    window.calls = [];
+    window.button = document.getElementById('save');
+    window.listeners = {};
+    for (const name of ['beforeInit', 'afterInit', 'acrossReinit', 'afterClose', 'kept']) {
+      window.listeners[name] = () => window.calls.push(name);
+    }
+    window.button.addEventListener('click', window.listeners.beforeInit);
+  });
+  await ctx.init();
+  await ctx.page.evaluate(() => {
+    const { button, listeners } = window;
+    button.addEventListener('click', listeners.afterInit);
+    button.addEventListener('click', listeners.acrossReinit);
+    button.addEventListener('click', listeners.afterClose);
+    button.addEventListener('click', listeners.kept);
+    button.removeEventListener('click', listeners.beforeInit);
+    button.removeEventListener('click', listeners.afterInit);
+  });
+  await ctx.init();
+  await ctx.page.evaluate(() => {
+    window.button.removeEventListener('click', window.listeners.acrossReinit);
+  });
+  await ctx.page.evaluate(() => window.Cronitor.close());
+  const calls = await ctx.page.evaluate(() => {
+    window.button.removeEventListener('click', window.listeners.afterClose);
+    window.button.click();
+    return window.calls;
+  });
+
+  assert.deepEqual(calls, ['kept']);
+});
+
+test('fetch and XMLHttpRequest give the application the same results as before', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const result = await ctx.page.evaluate(async () => {
+    const response = await fetch('/api/ok', { headers: { 'X-Test': '1' } });
+    const xhr = await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/api/ok');
+      request.responseType = 'json';
+      request.onreadystatechange = function () {
+        if (this.readyState === 4) resolve({ sameThis: this === request, body: this.response, status: this.status });
+      };
+      request.send();
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const aborted = await fetch('/api/ok', { signal: controller.signal }).catch((error) => error.name);
+    return { isResponse: response instanceof Response, status: response.status, body: await response.json(), xhr, aborted };
+  });
+
+  assert.deepEqual(result, {
+    isResponse: true,
+    status: 200,
+    body: { ok: true },
+    xhr: { sameThis: true, body: { ok: true }, status: 200 },
+    aborted: 'AbortError',
+  });
+});
+
+const SNAPSHOT = `({
+  fetch: window.fetch,
+  setTimeout: window.setTimeout,
+  setInterval: window.setInterval,
+  requestAnimationFrame: window.requestAnimationFrame,
+  addEventListener: EventTarget.prototype.addEventListener,
+  xhrOpen: XMLHttpRequest.prototype.open,
+  xhrSend: XMLHttpRequest.prototype.send,
+  pushState: history.pushState,
+  replaceState: history.replaceState,
+  consoleDebug: console.debug,
+  consoleInfo: console.info,
+  consoleLog: console.log,
+  consoleWarn: console.warn,
+  consoleError: console.error,
+})`;
+
+test('close() hands every wrapped browser API back', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.page.evaluate((snapshot) => {
+    window.natives = (0, eval)(snapshot);
+  }, SNAPSHOT);
+  await ctx.init();
+
+  const result = await ctx.page.evaluate(async (snapshot) => {
+    const compare = () => {
+      const current = (0, eval)(snapshot);
+      return Object.keys(current).filter((name) => current[name] !== window.natives[name]);
+    };
+    const whileActive = compare();
+    await window.Cronitor.close();
+    return { whileActive, afterClose: compare() };
+  }, SNAPSHOT);
+
+  assert.deepEqual(result.whileActive.sort(), [
+    'addEventListener',
+    'consoleDebug',
+    'consoleError',
+    'consoleInfo',
+    'consoleLog',
+    'consoleWarn',
+    'fetch',
+    'pushState',
+    'replaceState',
+    'requestAnimationFrame',
+    'setInterval',
+    'setTimeout',
+    'xhrOpen',
+    'xhrSend',
+  ]);
+  assert.deepEqual(result.afterClose, []);
+});
+
+test('close() leaves a wrapper alone that the application installed on top', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const result = await ctx.page.evaluate(async () => {
+    const sdkFetch = window.fetch;
+    const calls = [];
+    const appFetch = function appFetch(input, init) {
+      calls.push(String(input));
+      return sdkFetch.call(window, input, init);
+    };
+    window.fetch = appFetch;
+    await window.Cronitor.close();
+    const response = await fetch('/api/ok');
+    return { stillAppFetch: window.fetch === appFetch, status: response.status, calls };
+  });
+
+  assert.deepEqual(result, { stillAppFetch: true, status: 200, calls: ['/api/ok'] });
+});
+
+test('a callback registered before close() still runs after it, and its error is not sent', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.page.evaluate((sinkUrl) => {
+    window.sends = 0;
+    const nativeFetch = window.fetch;
+    window.fetch = function countingFetch(input, init) {
+      if (String(input).startsWith(sinkUrl)) window.sends += 1;
+      return nativeFetch.call(this, input, init);
+    };
+  }, ctx.sink.url);
+  await ctx.init();
+
+  await ctx.page.evaluate(async () => {
+    window.clicks = 0;
+    document.getElementById('save').addEventListener('click', function onSave() {
+      window.clicks += 1;
+      window.app.throwError('thrown after close');
+    });
+    await window.Cronitor.close();
+  });
+  await ctx.page.click('#save');
+  await ctx.waitForPageErrors(1);
+
+  assert.deepEqual(await ctx.page.evaluate(() => [window.clicks, window.sends]), [1, 0]);
+  assert.equal(ctx.pageErrors[0].message, 'thrown after close');
+});
