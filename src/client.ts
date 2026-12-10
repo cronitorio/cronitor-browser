@@ -221,7 +221,8 @@ export function buildExceptionValues(
       MAX_TYPE_LEN,
     );
     const val = truncate(safeString(link.message || ''), MAX_VALUE_LEN);
-    const frames = parseStack(link.stack);
+    // The stack of a V8 error starts with its name and message. They are not frames.
+    const frames = parseStack(link.stack, { name: link.name, message: link.message });
     const isPrimary = node.id === 0;
 
     const mech: Mechanism = isPrimary
