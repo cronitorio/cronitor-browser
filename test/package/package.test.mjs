@@ -1,6 +1,7 @@
-// The package as npm would publish it: pack the tarball, install it into empty projects outside
-// the repository, load every export with require and import in plain Node, and typecheck a
-// strict TypeScript consumer of every export under node16 and bundler resolution.
+// The package as npm would publish it: pack the tarball from a copy of the checkout that has no
+// dist/, install it into empty projects outside the repository, load every export with require
+// and import in plain Node, and typecheck a strict TypeScript consumer of every export under
+// node16 and bundler resolution.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,6 +21,9 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-browser-package-'))
 // consumer has, linked from this repository's node_modules so that nothing is downloaded.
 const bare = path.join(work, 'bare');
 const full = path.join(work, 'full');
+// What `npm publish` starts from on a release machine: the files of the repository, no build.
+const checkout = path.join(work, 'checkout');
+const NOT_IN_A_CHECKOUT = new Set(['node_modules', 'dist', '.git', '.test-dist']);
 let packed;
 
 const EXPORTS = {
@@ -88,8 +92,19 @@ function link(dir, name) {
 }
 
 before(() => {
-  assert.ok(fs.existsSync(path.join(ROOT, 'dist', 'index.mjs')), 'dist/ is built (npm run test:package builds it)');
-  [packed] = JSON.parse(run(NPM, ['pack', '--json', '--pack-destination', work], ROOT));
+  fs.cpSync(ROOT, checkout, {
+    recursive: true,
+    filter: (source) => !NOT_IN_A_CHECKOUT.has(path.relative(ROOT, source).split(path.sep)[0]),
+  });
+  // The build tools come from the repository, as after `npm ci`.
+  fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
+  assert.equal(fs.existsSync(path.join(checkout, 'dist')), false, 'the copy starts without dist/');
+
+  // `npm pack` runs the same `prepack` script as `npm publish`. It has to build dist/.
+  // The build prints its report first. The answer of npm is the JSON array after it.
+  const output = run(NPM, ['pack', '--json', '--pack-destination', work], checkout);
+  [packed] = JSON.parse(output.slice(output.lastIndexOf('\n[\n') + 1));
+  assert.ok(fs.existsSync(path.join(checkout, 'dist', 'index.mjs')), 'prepack built dist/');
   const tarball = path.join(work, packed.filename);
 
   makeConsumer(bare, tarball);

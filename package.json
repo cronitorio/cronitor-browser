@@ -83,6 +83,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
     "test": "node scripts/run-tests.mjs",
     "test:browser": "node scripts/run-suite.mjs browser",
     "test:react": "node scripts/run-suite.mjs react",
