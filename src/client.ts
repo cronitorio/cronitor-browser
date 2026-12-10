@@ -262,6 +262,8 @@ export class CronitorClient {
   private lastEvent: CronitorEvent | null = null;
   private _lastEventId: string | null = null;
   private isCapturing = false;
+  /** True while `beforeBreadcrumb` or `beforeSend` runs: what a hook does is not recorded. */
+  private inHook = false;
   private closed = false;
   private pendingTasks = new Set<Promise<void>>();
   private teardowns: Array<() => void> = [];
@@ -332,6 +334,7 @@ export class CronitorClient {
         captureException: (err, hint) => this.captureException(err, hint),
         captureMessage: (msg, level, hint) => this.captureMessage(msg, level, hint),
         isIngestUrl: (url) => this._isOwnIngestUrl(url),
+        inHook: () => this.inHook,
         captureConsoleErrors: Boolean(options.captureConsoleErrors),
         httpClientErrors: Boolean(options.httpClientErrors),
         nativeAddEventListener: handlerHandle.nativeAddEventListener,
@@ -378,8 +381,19 @@ export class CronitorClient {
     }
   }
 
+  /** Runs a hook of the application. A breadcrumb the hook causes would call the hook again. */
+  private _callHook<T>(hook: () => T): T {
+    const outer = this.inHook;
+    this.inHook = true;
+    try {
+      return hook();
+    } finally {
+      this.inHook = outer;
+    }
+  }
+
   public addBreadcrumb(crumb: Breadcrumb, hint?: BreadcrumbHint): void {
-    if (!this.enabled || this.closed) return;
+    if (!this.enabled || this.closed || this.inHook) return;
     const rawMax = typeof this.options.maxBreadcrumbs === 'number' ? this.options.maxBreadcrumbs : MAX_BREADCRUMBS;
     const maxBreadcrumbs = Math.min(rawMax, MAX_BREADCRUMBS);
     if (maxBreadcrumbs <= 0) return;
@@ -388,9 +402,11 @@ export class CronitorClient {
       ...crumb,
       timestamp: crumb.timestamp ?? nowSeconds(),
     };
-    if (typeof this.options.beforeBreadcrumb === 'function') {
+    const beforeBreadcrumb = this.options.beforeBreadcrumb;
+    if (typeof beforeBreadcrumb === 'function') {
       try {
-        finalCrumb = this.options.beforeBreadcrumb(finalCrumb, hint);
+        const given = finalCrumb;
+        finalCrumb = this._callHook(() => beforeBreadcrumb(given, hint));
       } catch {
         // drop if hook throws
         return;
@@ -545,10 +561,12 @@ export class CronitorClient {
       return null;
     }
 
-    if (typeof this.options.beforeSend === 'function') {
+    const beforeSend = this.options.beforeSend;
+    if (typeof beforeSend === 'function') {
       let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
       try {
-        modified = this.options.beforeSend(event, hint);
+        const given = event;
+        modified = this._callHook(() => beforeSend(given, hint));
       } catch (err) {
         if (this.options.debug) this.nativeWarn('[cronitor-browser] beforeSend threw:', err);
         return null;

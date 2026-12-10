@@ -129,8 +129,8 @@ export default function Error({ error }) {
 | `release` | `string` | — | Release identifier attached to every event. |
 | `environment` | `string` | `'production'` | Deployment environment. |
 | `sampleRate` | `number` | `1` | Fraction of events to send (`0` to `1`). |
-| `beforeSend` | `(event, hint) => event \| null \| Promise<...>` | — | Inspect, modify, or drop (`null`) events before sending. |
-| `beforeBreadcrumb` | `(crumb, hint?) => crumb \| null` | — | Inspect, modify, or drop breadcrumbs before recording. |
+| `beforeSend` | `(event, hint) => event \| null \| Promise<...>` | — | Inspect, modify, or drop (`null`) events before sending. What the hook does while it runs (console calls, `fetch`/XHR requests, `addBreadcrumb`) is not recorded. |
+| `beforeBreadcrumb` | `(crumb, hint?) => crumb \| null` | — | Inspect, modify, or drop breadcrumbs before recording. What the hook does while it runs (console calls, `fetch`/XHR requests, `addBreadcrumb`) is not recorded and does not call the hook again. |
 | `ignoreErrors` | `Array<string \| RegExp>` | `[]` | Drop events whose message or `"Type: value"` matches any pattern. |
 | `ignoreErrorsDefaults` | `boolean` | `true` | Apply built-in browser noise filters (e.g. `Script error.`, `ResizeObserver loop ...`). Set `false` to disable. |
 | `denyUrls` | `Array<string \| RegExp>` | `[]` | Drop events whose top stack frame URL matches any pattern. |

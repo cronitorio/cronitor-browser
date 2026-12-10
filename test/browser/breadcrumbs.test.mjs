@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { test } from 'node:test';
-import { byText, primaryException, useBrowser } from './harness.mjs';
+import { INGEST_KEY, byText, primaryException, textOf, useBrowser } from './harness.mjs';
 
 const suite = useBrowser({
   routes: {
@@ -258,6 +258,123 @@ test('beforeBreadcrumb can change or drop a breadcrumb; a throwing hook drops it
   );
   assert.doesNotMatch(envelope.raw.toString('utf8'), /SECRET-TOKEN/);
   assert.deepEqual(await ctx.page.evaluate(() => window.hints.slice(0, 4)), [['input'], null, null, ['input', 'response']]);
+  assert.deepEqual(ctx.pageErrors, []);
+});
+
+// A hook that uses the console, fetch or the SDK itself must not be called for what it did.
+test('beforeBreadcrumb is not called again for what the hook itself logs or records', async (t) => {
+  const ctx = await suite.open(t);
+
+  const hookCalls = await ctx.page.evaluate(
+    ([ingestKey, ingestUrl]) => {
+      const C = window.Cronitor;
+      let calls = 0;
+      C.init({
+        ingestKey,
+        ingestUrl,
+        captureConsoleErrors: true,
+        beforeBreadcrumb(crumb) {
+          calls += 1;
+          // Without the guard each call leads to three more: the test stops that.
+          if (calls > 20) return crumb;
+          console.log('crumb:', crumb.category);
+          console.error('crumb as error:', crumb.category);
+          C.addBreadcrumb({ message: 'recorded by the hook' });
+          return crumb;
+        },
+      });
+      console.log('one application log line');
+      C.captureMessage('after the log line');
+      return calls;
+    },
+    [INGEST_KEY, ctx.sink.url],
+  );
+  const events = await ctx.settle();
+
+  assert.equal(hookCalls, 1);
+  assert.deepEqual(
+    ctx.consoleMessages.map((m) => m.text),
+    ['crumb: console', 'crumb as error: console', 'one application log line'],
+  );
+  // The console.error of the hook is no event either, although captureConsoleErrors is on.
+  assert.deepEqual(events.map(textOf), ['after the log line']);
+  assert.deepEqual(events[0].breadcrumbs.map((b) => b.message), ['one application log line']);
+  assert.deepEqual(ctx.pageErrors, []);
+});
+
+test('beforeBreadcrumb is not called again for a request the hook itself makes', async (t) => {
+  const ctx = await suite.open(t);
+
+  const counts = await ctx.page.evaluate(
+    async ([ingestKey, ingestUrl]) => {
+      const C = window.Cronitor;
+      const requests = [];
+      let calls = 0;
+      C.init({
+        ingestKey,
+        ingestUrl,
+        beforeBreadcrumb(crumb) {
+          calls += 1;
+          requests.push(fetch('/api/ok?crumb=' + crumb.category));
+          requests.push(
+            new Promise((resolve) => {
+              const xhr = new XMLHttpRequest();
+              xhr.open('GET', '/api/ok?xhr-crumb=' + crumb.category);
+              xhr.onloadend = resolve;
+              xhr.send();
+            }),
+          );
+          return crumb;
+        },
+      });
+      C.addBreadcrumb({ category: 'app', message: 'one breadcrumb' });
+      // A request of the hook is over before its promise resolves here. If the SDK made a
+      // breadcrumb of it, the hook has run again by then and has added to `requests`.
+      // Without the guard this does not end: the loop stops after some rounds.
+      for (let i = 0; i < requests.length && i < 20; i++) await requests[i];
+      C.captureMessage('after the requests');
+      return { calls, requests: requests.length };
+    },
+    [INGEST_KEY, ctx.sink.url],
+  );
+  const events = await ctx.settle();
+
+  assert.deepEqual(counts, { calls: 1, requests: 2 });
+  assert.deepEqual(events[0].breadcrumbs.map((b) => b.message), ['one breadcrumb']);
+  assert.deepEqual(ctx.pageErrors, []);
+});
+
+test('what beforeSend logs or requests is no breadcrumb and no event', async (t) => {
+  const ctx = await suite.open(t);
+
+  await ctx.page.evaluate(
+    async ([ingestKey, ingestUrl]) => {
+      const C = window.Cronitor;
+      const requests = [];
+      C.init({
+        ingestKey,
+        ingestUrl,
+        httpClientErrors: true,
+        captureConsoleErrors: true,
+        beforeSend(event) {
+          console.error('sending', event.message);
+          requests.push(fetch('/api/fail?event=' + event.event_id));
+          C.addBreadcrumb({ message: 'recorded by the hook' });
+          return event;
+        },
+      });
+      C.captureMessage('first');
+      for (let i = 0; i < requests.length && i < 20; i++) await requests[i];
+      C.captureMessage('second');
+      for (let i = 0; i < requests.length && i < 20; i++) await requests[i];
+    },
+    [INGEST_KEY, ctx.sink.url],
+  );
+  const events = await ctx.settle();
+
+  // Without the guard the answer 500 to the request of the hook is an event of its own.
+  assert.deepEqual(events.map(textOf).sort(), ['first', 'second']);
+  for (const event of events) assert.equal(event.breadcrumbs, undefined);
   assert.deepEqual(ctx.pageErrors, []);
 });
 

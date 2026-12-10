@@ -7,6 +7,8 @@ export interface BreadcrumbHooks {
   captureException: (err: unknown, hint?: EventHint) => string | null;
   captureMessage: (msg: string, level?: SeverityLevel, hint?: EventHint) => string | null;
   isIngestUrl: (url: string) => boolean;
+  /** True while a hook of the application runs. Its console lines and requests are not recorded. */
+  inHook: () => boolean;
   captureConsoleErrors: boolean;
   httpClientErrors: boolean;
   nativeAddEventListener?: typeof EventTarget.prototype.addEventListener;
@@ -163,6 +165,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       if (typeof orig !== 'function') continue;
       const wrapped = {
         __cronitor_console__(...args: unknown[]) {
+          if (hooks.inHook()) return orig.apply(console, args);
           try {
             const safeArgs = jsonSafe(args, 4, 30) as unknown[];
             const msg = args
@@ -231,7 +234,8 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
           // ignore
         }
 
-        if (rawUrl && hooks.isIngestUrl(rawUrl)) {
+        // A request made by a hook is decided here: its answer comes after the hook returned.
+        if ((rawUrl && hooks.isIngestUrl(rawUrl)) || hooks.inHook()) {
           return origFetch.call(globalThis, input, init);
         }
 
@@ -344,7 +348,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       __cronitor_xhr_send__(this: XMLHttpRequest, ...args: unknown[]) {
         const xhr = this;
         const meta = xhrMeta.get(xhr);
-        if (meta && !hooks.isIngestUrl(meta.url) && addListener) {
+        if (meta && !hooks.isIngestUrl(meta.url) && !hooks.inHook() && addListener) {
           const callStack = hooks.httpClientErrors ? new Error().stack : undefined;
           let recorded = false;
           const onReady = () => {
