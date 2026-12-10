@@ -1,6 +1,6 @@
 import {
-  captureException,
-  captureMessage,
+  captureException as browserCaptureException,
+  captureMessage as browserCaptureMessage,
   setUser,
   setTag,
   setTags,
@@ -13,8 +13,11 @@ import {
   close,
   lastEventId,
   _getActiveClient,
+  type CaptureContext,
   type CronitorBrowserOptions,
   type CronitorClient,
+  type EventHint,
+  type SeverityLevel,
 } from './index.js';
 import { init as reactInit, ErrorBoundary, reactErrorHandler, withErrorBoundary } from './react.js';
 
@@ -103,6 +106,40 @@ export function init(options: CronitorBrowserOptions = {}): CronitorClient {
   return client;
 }
 
+const WARNED_SERVER_USE = Symbol.for('cronitor.nextjs.warnedServerUse');
+
+/**
+ * This entry reports from the browser. Next.js also loads it on the server
+ * (it renders client components there), where no client is initialised and a
+ * capture call returns null. Server code that imports it by mistake would
+ * lose its reports without a word: say so, once per runtime.
+ */
+function warnIfOnServer(method: string): void {
+  if (typeof window !== 'undefined' || _getActiveClient()) return;
+  const g = globalThis as Record<symbol, unknown>;
+  if (g[WARNED_SERVER_USE]) return;
+  g[WARNED_SERVER_USE] = true;
+  console.warn(
+    `[cronitor-browser/nextjs] ${method}() was called on the server and sent nothing: this entry reports ` +
+      'from the browser only. In server code (route handlers, Server Components, Server Actions, middleware, ' +
+      "instrumentation.js) import from 'cronitor-browser/nextjs/server'.",
+  );
+}
+
+export function captureException(error: unknown, hint?: EventHint): string | null {
+  warnIfOnServer('captureException');
+  return browserCaptureException(error, hint);
+}
+
+export function captureMessage(
+  message: string,
+  levelOrContext?: SeverityLevel | CaptureContext,
+  hint?: EventHint,
+): string | null {
+  warnIfOnServer('captureMessage');
+  return browserCaptureMessage(message, levelOrContext, hint);
+}
+
 /**
  * Next.js instrumentation-client.js hook:
  *   export { onRouterTransitionStart } from 'cronitor-browser/nextjs';
@@ -146,8 +183,6 @@ export {
   ErrorBoundary,
   reactErrorHandler,
   withErrorBoundary,
-  captureException,
-  captureMessage,
   setUser,
   setTag,
   setTags,

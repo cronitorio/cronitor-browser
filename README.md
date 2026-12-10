@@ -121,6 +121,13 @@ export default function Error({ error }) {
 
 When a Server Component or a Server Action throws, the server reports the error through `onRequestError`, and Next.js hands the browser a copy of it: an error with a `digest` and, in a production build, a placeholder message and no stack. `cronitor-browser/nextjs` does not send that copy, whether it comes from `app/error.js`, from an `ErrorBoundary` or from an unhandled rejection, so one error is one event. On Next.js 14, which has no `onRequestError`, the copy is the only report of the error and is sent.
 
+#### Which entry to import
+
+- `cronitor-browser/nextjs` reports from the browser: client components, `app/error.js`, `instrumentation-client.js`.
+- `cronitor-browser/nextjs/server` reports from the server: route handlers, Server Components, Server Actions, middleware, `instrumentation.js`.
+
+In server code, `captureException` and `captureMessage` from `cronitor-browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
+
 #### User, tags and breadcrumbs on the server
 
 `setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras` and `addBreadcrumb` from `cronitor-browser/nextjs/server` apply to the request that calls them. The data is on the events of that request (your own `captureException` and `captureMessage` calls, and the `onRequestError` event) and on no other request's events:

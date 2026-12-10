@@ -634,6 +634,35 @@ const slowIngestScenarios = [
   ]),
 ];
 
+const wrongEntryScenarios = [
+  {
+    id: 'server-capture-via-client-entry',
+    title: 'captureMessage imported from cronitor-browser/nextjs in a route handler sends nothing and says so once',
+    async run(ctx) {
+      const { t } = ctx;
+      // The client entry reports from the browser only. Used in server code
+      // it returns null; it must not do that silently.
+      t.expectedEvents = 0;
+      for (const runtime of ['node', 'edge']) {
+        for (let i = 0; i < 2; i++) {
+          const res = await ctx.httpRequest(`${ctx.baseUrl}/api/${runtime}/client-entry?case=${ctx.sid}`);
+          t.equal(res.status, 200, `response status (${runtime})`);
+          t.equal(JSON.parse(res.body).eventId, null, `event id returned by captureMessage (${runtime})`);
+        }
+      }
+      const warnings = ctx
+        .serverLog()
+        .split('\n')
+        .filter((line) => line.includes('[cronitor-browser/nextjs] captureMessage() was called on the server'));
+      // One per runtime: the Node.js server and the Edge sandbox each load their own copy.
+      t.equal(warnings.length, 2, 'warnings in the server log');
+      for (const line of warnings) {
+        t.includes(line, "'cronitor-browser/nextjs/server'", 'the warning names the server entry');
+      }
+    },
+  },
+];
+
 const controlFlowScenarios = [
   {
     id: 'app-not-found',
@@ -1041,6 +1070,7 @@ export const scenarios = [
   ...scopeScenarios('edge'),
   ...repeatedScenarios,
   ...slowIngestScenarios,
+  ...wrongEntryScenarios,
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,
