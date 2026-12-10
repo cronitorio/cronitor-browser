@@ -160,7 +160,8 @@ async function request(ctx, pathname, { method = 'GET', sid = ctx.sid } = {}) {
 function checkRequestError(t, ctx, record, expected) {
   const event = record.event;
   const method = expected.method ?? 'GET';
-  const query = expected.fromBrowser ? `case=${ctx.sid}` : `case=${ctx.sid}&token=[Filtered]`;
+  // Without sendDefaultPii every query value becomes [Filtered]; the names stay.
+  const query = expected.fromBrowser ? 'case=[Filtered]' : 'case=[Filtered]&token=[Filtered]';
   checkEnvelope(t, record);
   checkCommon(t, ctx, event);
   checkServerRuntime(t, event, expected.hookRuntime);
@@ -202,7 +203,7 @@ function checkRequestError(t, ctx, record, expected) {
     // The referer stays, with its query string filtered like the request's own.
     t.equal(
       event.request?.headers?.referer,
-      'https://app.example/checkout?step=2&token=[Filtered]',
+      'https://app.example/checkout?step=[Filtered]&token=[Filtered]',
       'request.headers.referer',
     );
   }

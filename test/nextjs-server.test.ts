@@ -613,3 +613,61 @@ suite('Next.js server entry: uncaught exceptions on the Node.js runtime', () => 
     assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before);
   });
 });
+
+suite('Next.js server entry: query values (sendDefaultPii)', () => {
+  const request = {
+    path: '/orders/7?email=QVALUE1%40example.com&page=2&access_token=QSECRET&flag',
+    method: 'get',
+    headers: {
+      host: 'shop.example',
+      'x-forwarded-proto': 'https',
+      referer: 'https://shop.example/search?q=QVALUE2&session=QSECRET#results?x=1',
+      'x-original-url': '/orders/7?email=QVALUE1%40example.com',
+      'next-router-state-tree': '%5B%22%22%2C%7B%22children%22%3A%5B%22__PAGE__%3F%7B%5C%22q%5C%22%3A%5C%22QVALUE3%5C%22%7D%22%5D%7D%5D',
+      'user-agent': 'test-agent',
+    },
+  };
+  const context = { routerKind: 'App Router', routePath: '/orders/[id]', routeType: 'render' };
+
+  it('sends no query value of the request by default', async () => {
+    for (const options of [{}, { sendDefaultPii: false }, { sendDefaultPii: 'true' as unknown as boolean }]) {
+      const events = start(options);
+      await Cronitor.onRequestError(new Error('boom'), request, context);
+      await Cronitor.flush();
+      const [event] = events;
+      const query = 'email=[Filtered]&page=[Filtered]&access_token=[Filtered]&flag';
+      assert.equal(event.request?.url, `https://shop.example/orders/7?${query}`);
+      assert.equal(event.request?.query_string, query);
+      assert.equal(event.contexts?.nextjs?.request_path, `/orders/7?${query}`);
+      assert.equal(event.request?.headers?.referer, 'https://shop.example/search?q=[Filtered]&session=[Filtered]#results?x=1');
+      assert.equal(event.request?.headers?.['x-original-url'], '/orders/7?email=[Filtered]');
+      assert.equal(event.request?.headers?.['next-router-state-tree'], '[Filtered]');
+      assert.equal(event.request?.headers?.['user-agent'], 'test-agent');
+      assert.equal(event.transaction, 'GET /orders/[id]');
+      assert.doesNotMatch(JSON.stringify(event), /QVALUE|QSECRET/);
+      await Cronitor.close();
+    }
+  });
+
+  it('keeps query values with sendDefaultPii, except those of sensitive names', async () => {
+    const events = start({ sendDefaultPii: true });
+    await Cronitor.onRequestError(new Error('boom'), request, context);
+    await Cronitor.flush();
+    const [event] = events;
+    const query = 'email=QVALUE1%40example.com&page=2&access_token=[Filtered]&flag';
+    assert.equal(event.request?.url, `https://shop.example/orders/7?${query}`);
+    assert.equal(event.request?.query_string, query);
+    assert.equal(event.contexts?.nextjs?.request_path, `/orders/7?${query}`);
+    assert.equal(event.request?.headers?.referer, 'https://shop.example/search?q=QVALUE2&session=[Filtered]#results?x=1');
+    assert.equal(event.request?.headers?.['x-original-url'], '/orders/7?email=QVALUE1%40example.com');
+    assert.equal(event.request?.headers?.['next-router-state-tree'], request.headers['next-router-state-tree']);
+    assert.doesNotMatch(JSON.stringify(event), /QSECRET/);
+  });
+
+  it('a transaction name taken from the path carries no query', async () => {
+    const events = start();
+    await Cronitor.onRequestError(new Error('boom'), request, { routerKind: 'App Router', routePath: '', routeType: 'render' });
+    await Cronitor.flush();
+    assert.equal(events[0].transaction, 'GET /orders/7');
+  });
+});

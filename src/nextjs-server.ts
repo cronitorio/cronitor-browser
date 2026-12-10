@@ -16,6 +16,7 @@ import { MAX_BREADCRUMBS, Scope } from './scope.js';
 import { buildExceptionValues, getCapturedEventId, markCaptured, wasCaptured } from './client.js';
 import { attachDebugMeta } from './debug-ids-runtime.js';
 import { shouldFilterEvent } from './dedupe.js';
+import { FILTERED, filterQueryString, filterUrlQuery } from './context.js';
 import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } from './serialize.js';
 
 const SERVER_STATE_KEY = Symbol.for('cronitor.nextjs.server.state');
@@ -42,6 +43,20 @@ const CLIENT_ADDRESS_HEADER_RE =
   /(?:^|-)(?:forwarded|via|remote|addr|address|ip(?:s|v4|v6|addr|address|country)?|[a-z]*(?:client|socket|remote|real|user)ip)(?:-|$)/;
 const SENSITIVE_NAME_RE =
   /(?:auth|token|secret|password|passwd|pwd|csrf|xsrf|session|cookie|key|jwt|bearer|sso|saml|credentials|sid|identity)/i;
+// Request headers whose value is a URL or a path with a query string.
+const URL_HEADERS = new Set([
+  'referer',
+  'next-url',
+  'x-original-url',
+  'x-original-uri',
+  'x-rewrite-url',
+  'x-forwarded-uri',
+  'x-matched-path',
+  'x-invoke-path',
+]);
+// The router state of the App Router: its page segments hold the search params
+// of the page (`__PAGE__?{"q":"..."}`). Sent only with sendDefaultPii.
+const ROUTER_STATE_HEADER = 'next-router-state-tree';
 
 const NEXT_SERVER_PATH_RE = /(?:^|[/\\])\.next[/\\](server[/\\].+)$/;
 
@@ -217,7 +232,10 @@ function rewriteEventFrames(event: CronitorEvent): void {
   }
 }
 
-function filterRequestHeaders(rawHeaders: Record<string, string | string[] | undefined> | undefined): Record<string, string> {
+function filterRequestHeaders(
+  rawHeaders: Record<string, string | string[] | undefined> | undefined,
+  sendDefaultPii: boolean,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (!rawHeaders || typeof rawHeaders !== 'object') return out;
   for (const key of Object.keys(rawHeaders)) {
@@ -227,36 +245,16 @@ function filterRequestHeaders(rawHeaders: Record<string, string | string[] | und
     if (IP_HEADERS.has(lower) || CLIENT_ADDRESS_HEADER_RE.test(lower)) continue;
     if (SENSITIVE_NAME_RE.test(lower)) {
       out[lower] = '[Filtered]';
-    } else if (lower === 'referer') {
-      // The referring page's URL can carry the same secrets as the request's own.
-      out[lower] = filterUrlQuery(Array.isArray(val) ? val.join(', ') : String(val));
+    } else if (URL_HEADERS.has(lower)) {
+      // The referring page's URL can carry the same data as the request's own.
+      out[lower] = filterUrlQuery(Array.isArray(val) ? val.join(', ') : String(val), sendDefaultPii);
+    } else if (lower === ROUTER_STATE_HEADER && !sendDefaultPii) {
+      out[lower] = FILTERED;
     } else {
       out[lower] = Array.isArray(val) ? val.join(', ') : String(val);
     }
   }
   return out;
-}
-
-function filterQueryString(rawQuery: string): string {
-  if (!rawQuery) return rawQuery;
-  return rawQuery
-    .split('&')
-    .map((pair) => {
-      if (!pair) return pair;
-      const eq = pair.indexOf('=');
-      const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
-      let decodedKey = rawKey;
-      try {
-        decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
-      } catch {
-        // keep raw key
-      }
-      if (SENSITIVE_NAME_RE.test(decodedKey) || SENSITIVE_NAME_RE.test(rawKey)) {
-        return eq >= 0 ? `${rawKey}=[Filtered]` : rawKey;
-      }
-      return pair;
-    })
-    .join('&');
 }
 
 /** First value of a request header, whatever the case of its name. */
@@ -274,21 +272,12 @@ function firstHeaderValue(
   return '';
 }
 
-/** Filters the query string of a URL the same way as the query string of the request. */
-function filterUrlQuery(rawUrl: string): string {
-  const qIdx = rawUrl.indexOf('?');
-  if (qIdx < 0) return rawUrl;
-  const hashIdx = rawUrl.indexOf('#', qIdx);
-  const end = hashIdx >= 0 ? hashIdx : rawUrl.length;
-  return `${rawUrl.slice(0, qIdx)}?${filterQueryString(rawUrl.slice(qIdx + 1, end))}${rawUrl.slice(end)}`;
-}
-
-function buildNextRequestInfo(request: NextRequestInfo): RequestInfo {
-  const headers = filterRequestHeaders(request.headers);
+function buildNextRequestInfo(request: NextRequestInfo, sendDefaultPii: boolean): RequestInfo {
+  const headers = filterRequestHeaders(request.headers, sendDefaultPii);
   const rawPath = request.path || '/';
   const qIdx = rawPath.indexOf('?');
   const pathOnly = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
-  const queryString = qIdx >= 0 ? filterQueryString(rawPath.slice(qIdx + 1)) : undefined;
+  const queryString = qIdx >= 0 ? filterQueryString(rawPath.slice(qIdx + 1), sendDefaultPii) : undefined;
   const safePath = queryString !== undefined ? `${pathOnly}?${queryString}` : pathOnly;
   // The forwarding headers are not sent, but they still say how the request
   // reached the application.
@@ -866,11 +855,9 @@ export async function onRequestError(
   const method = (request?.method || 'GET').toUpperCase();
   const rawPath = request?.path || '/';
   const route = context?.routePath || rawPath.split('?')[0] || '/';
-  const reqInfo = buildNextRequestInfo(request || { path: '/', method: 'GET', headers: {} });
-
-  const qIdx = rawPath.indexOf('?');
-  const safeRequestPath =
-    qIdx >= 0 ? `${rawPath.slice(0, qIdx)}?${filterQueryString(rawPath.slice(qIdx + 1))}` : rawPath;
+  const sendDefaultPii = client.options.sendDefaultPii === true;
+  const reqInfo = buildNextRequestInfo(request || { path: '/', method: 'GET', headers: {} }, sendDefaultPii);
+  const safeRequestPath = filterUrlQuery(rawPath, sendDefaultPii);
   const nextjsCtx: Record<string, unknown> = {
     request_path: safeRequestPath,
     route_type: context?.routeType,
