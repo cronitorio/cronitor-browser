@@ -1,0 +1,371 @@
+// Automatic and manual breadcrumbs, their cap, and the two opt-in capture modes built on them.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { test } from 'node:test';
+import { primaryException, useBrowser } from './harness.mjs';
+
+const suite = useBrowser({
+  routes: {
+    '/api/ok': (req, res) => {
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+    },
+    '/api/fail': (req, res) => {
+      req.resume();
+      res.writeHead(500, { 'Content-Type': 'text/plain', 'X-Request-Id': 'req-1' }).end('server error');
+    },
+  },
+});
+
+/** A port on 127.0.0.1 that refuses connections. */
+async function closedPort() {
+  const server = http.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function crumbs(event, category) {
+  return (event.breadcrumbs || []).filter((b) => b.category === category);
+}
+
+test('console calls become breadcrumbs and still reach the console', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  const before = Date.now() / 1000;
+  await ctx.page.evaluate(() => {
+    console.debug('debug line');
+    console.info('info line');
+    console.log('log line', 42, { cart: [1, 2] });
+    console.warn('warn line');
+    console.error('error line', new Error('logged error'));
+    window.Cronitor.captureMessage('after console');
+  });
+  const [event] = await ctx.settle();
+
+  const trail = crumbs(event, 'console');
+  assert.deepEqual(
+    trail.map((b) => [b.level, b.message]),
+    [
+      ['debug', 'debug line'],
+      ['info', 'info line'],
+      ['log', 'log line 42 [object Object]'],
+      ['warning', 'warn line'],
+      ['error', 'error line Error: logged error'],
+    ],
+  );
+  assert.deepEqual(trail[2].data, { arguments: ['log line', 42, { cart: [1, 2] }], logger: 'console' });
+  assert.equal(trail[4].data.arguments[1].message, 'logged error');
+  for (const crumb of trail) {
+    assert.ok(crumb.timestamp >= before - 1 && crumb.timestamp <= Date.now() / 1000 + 1, 'epoch seconds');
+  }
+
+  assert.deepEqual(
+    ctx.consoleMessages.map((m) => m.type),
+    ['debug', 'info', 'log', 'warning', 'error'],
+  );
+  assert.equal(event.breadcrumbs.length, 5, 'console.error is a breadcrumb only, not an event');
+});
+
+test('a click becomes a ui.click breadcrumb with a selector for the target', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.click('#save');
+  await ctx.page.evaluate(() => window.Cronitor.captureMessage('after click'));
+  const [event] = await ctx.settle();
+
+  assert.deepEqual(
+    event.breadcrumbs.map((b) => [b.category, b.message]),
+    [['ui.click', 'body > main#main.app.shell > button#save.btn.primary']],
+  );
+});
+
+test('typing becomes one ui.input breadcrumb and the typed value is never sent', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.locator('#secret').pressSequentially('hunter2-PASSWORD');
+  await ctx.page.evaluate(() => window.Cronitor.captureMessage('after typing'));
+  await ctx.settle();
+
+  const [envelope] = ctx.sink.envelopes;
+  const inputs = crumbs(envelope.event, 'ui.input');
+  assert.equal(inputs.length, 1, 'keystrokes in one field within a second are one breadcrumb');
+  assert.equal(inputs[0].message, 'body > main#main.app.shell > input#secret.field');
+  assert.equal(inputs[0].data, undefined);
+  assert.doesNotMatch(envelope.raw.toString('utf8'), /hunter2|PASSWORD/);
+});
+
+test('fetch calls become http breadcrumbs with method, URL and status', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+  const refused = `http://127.0.0.1:${await closedPort()}/down`;
+
+  const failure = await ctx.page.evaluate(async (refusedUrl) => {
+    await fetch('/api/ok?page=2');
+    await fetch('/api/missing', { method: 'post', body: 'x' });
+    await fetch(new Request('/api/fail', { method: 'PUT' }));
+    await fetch(new URL('/api/ok', location.href));
+    let message = null;
+    try {
+      await fetch(refusedUrl);
+    } catch (error) {
+      message = `${error.name}: ${error.message}`;
+    }
+    window.Cronitor.captureMessage('after fetch');
+    return message;
+  }, refused);
+  const [event] = await ctx.settle();
+
+  assert.deepEqual(
+    crumbs(event, 'fetch').map(({ timestamp, ...rest }) => rest),
+    [
+      { type: 'http', category: 'fetch', data: { method: 'GET', url: '/api/ok?page=2', status_code: 200 } },
+      { type: 'http', category: 'fetch', level: 'warning', data: { method: 'POST', url: '/api/missing', status_code: 404 } },
+      { type: 'http', category: 'fetch', level: 'error', data: { method: 'PUT', url: `${ctx.site.url}/api/fail`, status_code: 500 } },
+      { type: 'http', category: 'fetch', data: { method: 'GET', url: `${ctx.site.url}/api/ok`, status_code: 200 } },
+      { type: 'http', category: 'fetch', level: 'error', data: { method: 'GET', url: refused } },
+    ],
+  );
+  assert.match(failure, /^TypeError: /, 'the rejection still reaches the caller');
+  assert.equal(event.breadcrumbs.length, 5, 'a 5xx answer is a breadcrumb only, not an event');
+});
+
+test('XMLHttpRequest calls become http breadcrumbs with method, URL and status', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+  const refused = `http://127.0.0.1:${await closedPort()}/down`;
+
+  await ctx.page.evaluate(async (refusedUrl) => {
+    const request = (method, url) =>
+      new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+        xhr.onloadend = () => resolve(xhr.status);
+        xhr.send();
+      });
+    await request('GET', '/api/ok');
+    await request('post', '/api/missing');
+    await request('GET', '/api/fail');
+    await request('GET', refusedUrl);
+    window.Cronitor.captureMessage('after xhr');
+  }, refused);
+  const [event] = await ctx.settle();
+
+  assert.deepEqual(
+    crumbs(event, 'xhr').map(({ timestamp, ...rest }) => rest),
+    [
+      { type: 'http', category: 'xhr', data: { method: 'GET', url: '/api/ok', status_code: 200 } },
+      { type: 'http', category: 'xhr', level: 'warning', data: { method: 'POST', url: '/api/missing', status_code: 404 } },
+      { type: 'http', category: 'xhr', level: 'error', data: { method: 'GET', url: '/api/fail', status_code: 500 } },
+      { type: 'http', category: 'xhr', level: 'error', data: { method: 'GET', url: refused, status_code: 0 } },
+    ],
+  );
+});
+
+test('history and hash changes become navigation breadcrumbs', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(async () => {
+    history.pushState({}, '', '/orders?page=2');
+    history.replaceState({}, '', '/orders?page=3');
+    history.pushState({}, '', '/orders?page=3'); // same URL: no breadcrumb
+    history.pushState({}, '', '/checkout');
+    const popped = window.app.nextWindowEvent('popstate');
+    history.back();
+    await popped;
+    const hashed = window.app.nextWindowEvent('hashchange');
+    location.hash = 'details';
+    await hashed;
+    window.Cronitor.captureMessage('after navigation');
+  });
+  const [event] = await ctx.settle();
+
+  assert.deepEqual(
+    crumbs(event, 'navigation').map((b) => b.data),
+    [
+      { from: '/', to: '/orders?page=2' },
+      { from: '/orders?page=2', to: '/orders?page=3' },
+      { from: '/orders?page=3', to: '/checkout' },
+      { from: '/checkout', to: '/orders?page=3' },
+      { from: '/orders?page=3', to: '/orders?page=3#details' },
+    ],
+  );
+  assert.equal(event.request.url, `${ctx.site.url}/orders?page=3#details`);
+});
+
+test('addBreadcrumb records what the application passes and stamps the time', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(() => {
+    const C = window.Cronitor;
+    C.addBreadcrumb({ category: 'cart', message: 'added item', level: 'info', data: { sku: 'A-1' } });
+    C.addBreadcrumb({ message: 'with own time', timestamp: 1700000000 });
+    C.captureMessage('first');
+    C.addBreadcrumb({ message: 'later' });
+    C.captureMessage('second');
+  });
+  const [first, second] = await ctx.settle();
+
+  assert.deepEqual(first.breadcrumbs.map((b) => b.message), ['added item', 'with own time']);
+  const { timestamp, ...rest } = first.breadcrumbs[0];
+  assert.deepEqual(rest, { category: 'cart', message: 'added item', level: 'info', data: { sku: 'A-1' } });
+  assert.ok(Math.abs(timestamp - Date.now() / 1000) < 60);
+  assert.equal(first.breadcrumbs[1].timestamp, 1700000000);
+  // The trail is kept after an event was sent.
+  assert.deepEqual(second.breadcrumbs.map((b) => b.message), ['added item', 'with own time', 'later']);
+});
+
+test('beforeBreadcrumb can change or drop a breadcrumb; a throwing hook drops it', async (t) => {
+  const ctx = await suite.open(t);
+
+  await ctx.page.evaluate(
+    ([ingestKey, ingestUrl]) => {
+      const C = window.Cronitor;
+      window.hints = [];
+      C.init({
+        ingestKey,
+        ingestUrl,
+        beforeBreadcrumb(crumb, hint) {
+          window.hints.push(hint ? Object.keys(hint) : null);
+          if (crumb.category === 'console') return null;
+          if (crumb.message === 'explode') throw new Error('hook failed');
+          if (crumb.category === 'fetch') return { ...crumb, data: { ...crumb.data, url: '[redacted]' } };
+          return crumb;
+        },
+      });
+      console.log('dropped by the hook');
+      C.addBreadcrumb({ message: 'explode' });
+      C.addBreadcrumb({ message: 'kept' });
+    },
+    ['0'.repeat(32), ctx.sink.url],
+  );
+  await ctx.page.evaluate(async () => {
+    await fetch('/api/ok?token=SECRET-TOKEN');
+    window.Cronitor.captureMessage('after hook');
+  });
+  await ctx.settle();
+
+  const [envelope] = ctx.sink.envelopes;
+  assert.deepEqual(
+    envelope.event.breadcrumbs.map((b) => b.message || b.data.url),
+    ['kept', '[redacted]'],
+  );
+  assert.doesNotMatch(envelope.raw.toString('utf8'), /SECRET-TOKEN/);
+  assert.deepEqual(await ctx.page.evaluate(() => window.hints.slice(0, 4)), [['input'], null, null, ['input', 'response']]);
+  assert.deepEqual(ctx.pageErrors, []);
+});
+
+for (const [label, option, expected] of [
+  ['the default cap is 100', undefined, 100],
+  ['maxBreadcrumbs lowers the cap', 5, 5],
+  ['maxBreadcrumbs cannot raise the cap above 100', 500, 100],
+  ['maxBreadcrumbs: 0 turns breadcrumbs off', 0, 0],
+]) {
+  test(`breadcrumb cap: ${label}`, async (t) => {
+    const ctx = await suite.open(t);
+    await ctx.init(option === undefined ? {} : { maxBreadcrumbs: option });
+
+    await ctx.page.evaluate(() => {
+      for (let i = 1; i <= 150; i++) window.Cronitor.addBreadcrumb({ message: `crumb ${i}` });
+      window.Cronitor.captureMessage('after many');
+    });
+    const [event] = await ctx.settle();
+
+    const messages = (event.breadcrumbs || []).map((b) => b.message);
+    assert.equal(messages.length, expected);
+    if (expected > 0) {
+      assert.equal(messages.at(-1), 'crumb 150', 'the newest breadcrumbs are kept');
+      assert.equal(messages[0], `crumb ${150 - expected + 1}`);
+    } else {
+      assert.equal('breadcrumbs' in event, false);
+    }
+  });
+}
+
+test("the SDK's own requests to the ingest host leave no breadcrumb", async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init();
+
+  await ctx.page.evaluate(async () => {
+    window.Cronitor.captureMessage('one');
+    await window.Cronitor.flush();
+    window.Cronitor.captureMessage('two');
+    await window.Cronitor.flush();
+    await fetch('/api/ok');
+    window.Cronitor.captureMessage('three');
+  });
+  const [one, two, three] = await ctx.settle();
+
+  assert.equal('breadcrumbs' in one, false);
+  assert.equal('breadcrumbs' in two, false);
+  assert.deepEqual(three.breadcrumbs.map((b) => b.data.url), ['/api/ok']);
+});
+
+test('captureConsoleErrors: console.error also sends an event', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ captureConsoleErrors: true });
+
+  await ctx.page.evaluate(() => {
+    console.warn('only a breadcrumb');
+    console.error('payment widget failed', { code: 7 });
+    console.error('wrapped', window.app.makeError('logged with console.error'));
+  });
+  const [asMessage, asException] = await ctx.settle();
+
+  assert.equal(asMessage.message, 'payment widget failed [object Object]');
+  assert.equal(asMessage.level, 'error');
+  assert.equal(asMessage.logger, 'console');
+  assert.deepEqual(asMessage.extra.arguments, ['payment widget failed', { code: 7 }]);
+  assert.equal('exception' in asMessage, false);
+
+  const exception = primaryException(asException);
+  assert.equal(exception.value, 'logged with console.error');
+  assert.deepEqual(exception.mechanism, { type: 'auto.core.capture_console', handled: true });
+  assert.equal(asException.logger, 'console');
+  assert.ok(asMessage.sdk.integrations.includes('CaptureConsole'));
+  assert.equal(ctx.consoleMessages.filter((m) => m.type === 'error').length, 2, 'still printed');
+});
+
+test('httpClientErrors: a 5xx answer to fetch or XHR also sends an event', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ httpClientErrors: true });
+
+  await ctx.page.evaluate(async () => {
+    await fetch('/api/missing');
+    await fetch('/api/fail?via=fetch', { method: 'POST', body: 'x' });
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/fail?via=xhr');
+      xhr.onloadend = resolve;
+      xhr.send();
+    });
+  });
+  const events = await ctx.settle();
+
+  assert.equal(events.length, 2, 'a 404 is not an event');
+  const [viaFetch, viaXhr] = events;
+  const userAgent = await ctx.page.evaluate(() => navigator.userAgent);
+
+  assert.equal(primaryException(viaFetch).value, 'HTTP Client Error with status code: 500');
+  assert.deepEqual(primaryException(viaFetch).mechanism, { type: 'auto.http.client.fetch', handled: false });
+  assert.equal(viaFetch.message, 'HTTP Client Error with status code: 500');
+  assert.deepEqual(viaFetch.request, {
+    method: 'POST',
+    url: `${ctx.site.url}/api/fail?via=fetch`,
+    headers: { 'User-Agent': userAgent },
+  });
+  assert.equal(viaFetch.contexts.response.status_code, 500);
+  assert.equal(viaFetch.contexts.response.headers['x-request-id'], 'req-1');
+
+  assert.deepEqual(primaryException(viaXhr).mechanism, { type: 'auto.http.client.xhr', handled: false });
+  assert.equal(viaXhr.request.method, 'GET');
+  assert.equal(viaXhr.request.url, `${ctx.site.url}/api/fail?via=xhr`);
+  assert.equal(viaXhr.contexts.response.status_code, 500);
+  assert.ok(viaFetch.sdk.integrations.includes('HttpClient'));
+});
