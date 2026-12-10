@@ -43,8 +43,8 @@ describe('onRouterTransitionStart', () => {
     onRouterTransitionStart('https://app.example.com/orders/7?ref=QVALUE3', 'traverse');
     captureMessage('after navigation');
     assert.deepEqual(navigations(events[0]), [
-      { from: '/search?q=[Filtered]&page=[Filtered]#top', to: '/orders?customer=[Filtered]&flag#tab?x=y', navigationType: 'push' },
-      { from: '/orders?customer=[Filtered]&flag#tab?x=y', to: '/orders/7?ref=[Filtered]', navigationType: 'traverse' },
+      { from: '/search?q=[Filtered]&page=[Filtered]#top', to: '/orders?customer=[Filtered]&flag#tab?x=[Filtered]', navigationType: 'push' },
+      { from: '/orders?customer=[Filtered]&flag#tab?x=[Filtered]', to: '/orders/7?ref=[Filtered]', navigationType: 'traverse' },
     ]);
     assert.doesNotMatch(JSON.stringify(events[0]), /QVALUE/);
   });

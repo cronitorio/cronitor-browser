@@ -639,7 +639,7 @@ suite('Next.js server entry: query values (sendDefaultPii)', () => {
       assert.equal(event.request?.url, `https://shop.example/orders/7?${query}`);
       assert.equal(event.request?.query_string, query);
       assert.equal(event.contexts?.nextjs?.request_path, `/orders/7?${query}`);
-      assert.equal(event.request?.headers?.referer, 'https://shop.example/search?q=[Filtered]&session=[Filtered]#results?x=1');
+      assert.equal(event.request?.headers?.referer, 'https://shop.example/search?q=[Filtered]&session=[Filtered]#results?x=[Filtered]');
       assert.equal(event.request?.headers?.['x-original-url'], '/orders/7?email=[Filtered]');
       assert.equal(event.request?.headers?.['next-router-state-tree'], '[Filtered]');
       assert.equal(event.request?.headers?.['user-agent'], 'test-agent');

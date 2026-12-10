@@ -84,7 +84,7 @@ test('event carries platform, sdk, environment, request and browser contexts', a
   ]);
 
   const userAgent = await page.evaluate(() => navigator.userAgent);
-  // Without sendDefaultPii the query keeps its names and loses its values; the fragment stays.
+  // Without sendDefaultPii the query keeps its names and loses its values; a fragment without pairs stays.
   assert.equal(event.request.url, page.url().replace('?tab=billing', '?tab=[Filtered]'));
   assert.ok(event.request.url.endsWith('/?tab=[Filtered]#invoices'));
   assert.deepEqual(event.request.headers, { 'User-Agent': userAgent });
@@ -163,7 +163,7 @@ test('without sendDefaultPii no query value of the page URL or the Referer leave
     envelope.event.request.headers.Referer,
     `${site.url}/?reset_token=[Filtered]&plan=[Filtered]&api%5Fkey=[Filtered]&sid`,
   );
-  assert.equal(envelope.event.request.url, `${site.url}/?email=[Filtered]&page=[Filtered]#results?tab=a`);
+  assert.equal(envelope.event.request.url, `${site.url}/?email=[Filtered]&page=[Filtered]#results?tab=[Filtered]`);
   assert.doesNotMatch(envelope.raw.toString('utf8'), /RESETSECRET|KEYSECRET|plan=pro|PAGEVALUE|page=2/);
 });
 

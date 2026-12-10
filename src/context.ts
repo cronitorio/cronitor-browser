@@ -44,19 +44,29 @@ export function filterQueryString(query: string, sendDefaultPii = false): string
 }
 
 /**
- * Filters the query of a URL (absolute or relative) with filterQueryString.
- * The path and the `#fragment` stay as they are, also a `?` inside the
- * fragment. Every place that sends a URL of the page or of a request uses
- * this function.
+ * Filters the fragment of a URL (the part after `#`). A fragment can hold a
+ * query (hash routing: `#/orders?page=2`) or name=value pairs (the answer of
+ * an OAuth sign-in: `#access_token=...`). Both go through filterQueryString.
+ * A fragment without `?` and `=` (an anchor, a hash route) stays as it is.
+ */
+function filterFragment(fragment: string, sendDefaultPii: boolean): string {
+  const q = fragment.indexOf('?');
+  if (q >= 0) return fragment.slice(0, q + 1) + filterQueryString(fragment.slice(q + 1), sendDefaultPii);
+  return fragment.indexOf('=') >= 0 ? filterQueryString(fragment, sendDefaultPii) : fragment;
+}
+
+/**
+ * Filters the query and the fragment of a URL (absolute or relative) with
+ * filterQueryString. The path stays as it is. Every place that sends a URL of
+ * the page or of a request uses this function.
  */
 export function filterUrlQuery(rawUrl: string, sendDefaultPii = false): string {
   if (!rawUrl) return rawUrl;
-  const q = rawUrl.indexOf('?');
-  if (q < 0) return rawUrl;
   const hash = rawUrl.indexOf('#');
-  if (hash >= 0 && hash < q) return rawUrl;
-  const end = hash < 0 ? rawUrl.length : hash;
-  return rawUrl.slice(0, q + 1) + filterQueryString(rawUrl.slice(q + 1, end), sendDefaultPii) + rawUrl.slice(end);
+  const beforeHash = hash < 0 ? rawUrl : rawUrl.slice(0, hash);
+  const q = beforeHash.indexOf('?');
+  const head = q < 0 ? beforeHash : beforeHash.slice(0, q + 1) + filterQueryString(beforeHash.slice(q + 1), sendDefaultPii);
+  return hash < 0 ? head : `${head}#${filterFragment(rawUrl.slice(hash + 1), sendDefaultPii)}`;
 }
 
 /** The request of a browser event: the page URL and the headers the page can tell. */

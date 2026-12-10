@@ -19,7 +19,14 @@ describe('filterUrlQuery with sendDefaultPii', () => {
       ['https://app.example.com/orders?page=3&sort=date#details', 'https://app.example.com/orders?page=3&sort=date#details'],
       ['https://app.example.com/token/SECRET-IN-PATH', 'https://app.example.com/token/SECRET-IN-PATH'],
       ['https://app.example.com/?', 'https://app.example.com/?'],
-      ['https://app.example.com/#token=IN-FRAGMENT', 'https://app.example.com/#token=IN-FRAGMENT'],
+      // The fragment: name=value pairs in it, and a query in it, are filtered by name.
+      ['https://app.example.com/#token=IN-FRAGMENT', 'https://app.example.com/#token=[Filtered]'],
+      [
+        'https://app.example.com/cb#access_token=SECRET&expires_in=3600&state=xyz',
+        'https://app.example.com/cb#access_token=[Filtered]&expires_in=3600&state=xyz',
+      ],
+      ['https://app.example.com/#/orders?page=3&session=SECRET', 'https://app.example.com/#/orders?page=3&session=[Filtered]'],
+      ['https://app.example.com/docs#install', 'https://app.example.com/docs#install'],
       // A malformed escape in a name: matched as written, nothing throws.
       ['/?%E0%A4%A=1&tok%zzen=2&%token=3', '/?%E0%A4%A=1&tok%zzen=2&%token=[Filtered]'],
       ['', ''],
@@ -49,10 +56,16 @@ describe('filterUrlQuery without sendDefaultPii (the default)', () => {
       ['/?a=1;b=2&c=3', '/?a=[Filtered]&c=[Filtered]'],
       // A value that is already filtered stays the same.
       ['/?a=[Filtered]&b=2', '/?a=[Filtered]&b=[Filtered]'],
-      // The fragment stays as it is, also a query inside it.
-      ['/cart?step=2#pay?card=4111', '/cart?step=[Filtered]#pay?card=4111'],
-      ['/cart#pay?card=4111&cvc=123', '/cart#pay?card=4111&cvc=123'],
-      ['https://app.example.com/#token=IN-FRAGMENT', 'https://app.example.com/#token=IN-FRAGMENT'],
+      // The fragment: a query in it (hash routing) and name=value pairs in it (an OAuth
+      // answer) lose their values. A fragment without "=" and "?" stays as it is.
+      ['/cart?step=2#pay?card=4111', '/cart?step=[Filtered]#pay?card=[Filtered]'],
+      ['/cart#pay?card=4111&cvc=123', '/cart#pay?card=[Filtered]&cvc=[Filtered]'],
+      ['https://app.example.com/#token=IN-FRAGMENT', 'https://app.example.com/#token=[Filtered]'],
+      ['/cb#access_token=AT&token_type=bearer&flag', '/cb#access_token=[Filtered]&token_type=[Filtered]&flag'],
+      ['/app#/orders/42', '/app#/orders/42'],
+      ['/docs#install', '/docs#install'],
+      ['/docs?v=2#', '/docs?v=[Filtered]#'],
+      ['#a=1', '#a=[Filtered]'],
       // Malformed percent-encoding does not throw.
       ['/?%E0%A4%A=%zz&b=%', '/?%E0%A4%A=[Filtered]&b=[Filtered]'],
       // "+" and encoded names stay as written.
@@ -127,7 +140,7 @@ describe('collectRequestInfo', () => {
       'https://app.example.com/login?next=%2Fsearch&reset_token=R',
     );
     for (const req of [collectRequestInfo(), collectRequestInfo(false)]) {
-      assert.equal(req?.url, 'https://app.example.com/search?email=[Filtered]&token=[Filtered]&flag#results?x=1');
+      assert.equal(req?.url, 'https://app.example.com/search?email=[Filtered]&token=[Filtered]&flag#results?x=[Filtered]');
       assert.equal(req?.headers?.Referer, 'https://app.example.com/login?next=[Filtered]&reset_token=[Filtered]');
       assert.equal(req?.query_string, undefined);
     }

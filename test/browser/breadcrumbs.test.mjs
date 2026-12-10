@@ -540,13 +540,13 @@ test('without sendDefaultPii no query value of a request or a navigation is reco
   assert.deepEqual(
     event.breadcrumbs.filter((b) => b.type === 'http').map((b) => b.data.url),
     [
-      '/api/ok?email=[Filtered]&flag&page=[Filtered]#frag?x=1',
+      '/api/ok?email=[Filtered]&flag&page=[Filtered]#frag?x=[Filtered]',
       `${ctx.site.url}/api/fail?order=[Filtered]`,
       `${ctx.site.url}/api/ok?q=[Filtered]&q=[Filtered]`,
     ],
   );
   assert.deepEqual(crumbs(event, 'navigation').map((b) => b.data), [
-    { from: '/', to: '/orders?customer=[Filtered]#tab?x=y' },
+    { from: '/', to: '/orders?customer=[Filtered]#tab?x=[Filtered]' },
   ]);
   const asEvent = ctx.sink.envelopes.find((e) => e.event.exception);
   assert.equal(asEvent.event.request.url, `${ctx.site.url}/api/fail?order=[Filtered]`);
