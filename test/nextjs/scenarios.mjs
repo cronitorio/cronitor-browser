@@ -1014,8 +1014,9 @@ const browserScenarios = [
         checkBrowserEvent(t, ctx, record, '/client/nav/target');
         t.equal(event.message, `client message ${sid}`, 'message');
         const nav = (event.breadcrumbs ?? []).filter((c) => c.category === 'navigation');
-        const home = `/client/nav?case=${sid}`;
-        const target = `/client/nav/target?case=${sid}`;
+        // Without sendDefaultPii the query keeps its names and loses its values.
+        const home = '/client/nav?case=[Filtered]';
+        const target = '/client/nav/target?case=[Filtered]';
         // Where the application exports `onRouterTransitionStart`, the
         // breadcrumb comes from that hook and says what kind of navigation it
         // was. The SDK's own history instrumentation sees the same navigation

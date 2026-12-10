@@ -123,7 +123,8 @@ test('fetch calls become http breadcrumbs with method, URL and status', async (t
   assert.deepEqual(
     crumbs(event, 'fetch').map(({ timestamp, ...rest }) => rest),
     [
-      { type: 'http', category: 'fetch', data: { method: 'GET', url: '/api/ok?page=2', status_code: 200 } },
+      // Without sendDefaultPii a query value becomes [Filtered]; the name stays.
+      { type: 'http', category: 'fetch', data: { method: 'GET', url: '/api/ok?page=[Filtered]', status_code: 200 } },
       { type: 'http', category: 'fetch', level: 'warning', data: { method: 'POST', url: '/api/missing', status_code: 404 } },
       { type: 'http', category: 'fetch', level: 'error', data: { method: 'PUT', url: `${ctx.site.url}/api/fail`, status_code: 500 } },
       { type: 'http', category: 'fetch', data: { method: 'GET', url: `${ctx.site.url}/api/ok`, status_code: 200 } },
@@ -188,11 +189,13 @@ test('history and hash changes become navigation breadcrumbs', async (t) => {
   assert.deepEqual(
     crumbs(event, 'navigation').map((b) => b.data),
     [
-      { from: '/', to: '/orders?page=2' },
-      { from: '/orders?page=2', to: '/orders?page=3' },
-      { from: '/orders?page=3', to: '/checkout' },
-      { from: '/checkout', to: '/orders?page=3' },
-      { from: '/orders?page=3', to: '/orders?page=3#details' },
+      // Without sendDefaultPii a query value becomes [Filtered]. A change of
+      // a value alone is still a navigation.
+      { from: '/', to: '/orders?page=[Filtered]' },
+      { from: '/orders?page=[Filtered]', to: '/orders?page=[Filtered]' },
+      { from: '/orders?page=[Filtered]', to: '/checkout' },
+      { from: '/checkout', to: '/orders?page=[Filtered]' },
+      { from: '/orders?page=[Filtered]', to: '/orders?page=[Filtered]#details' },
     ],
   );
   assert.equal(event.request.url, `${ctx.site.url}/orders?page=[Filtered]#details`);
@@ -492,8 +495,8 @@ test('httpClientErrors: a 5xx answer to fetch or XHR also sends an event', async
   const events = await ctx.settle();
 
   assert.equal(events.length, 2, 'a 404 is not an event');
-  const viaFetch = events.find((e) => e.request.url.endsWith('via=fetch'));
-  const viaXhr = events.find((e) => e.request.url.endsWith('via=xhr'));
+  const viaFetch = events.find((e) => e.exception.values[0].mechanism.type === 'auto.http.client.fetch');
+  const viaXhr = events.find((e) => e.exception.values[0].mechanism.type === 'auto.http.client.xhr');
   const userAgent = await ctx.page.evaluate(() => navigator.userAgent);
 
   assert.equal(primaryException(viaFetch).value, 'HTTP Client Error with status code: 500');
@@ -501,7 +504,7 @@ test('httpClientErrors: a 5xx answer to fetch or XHR also sends an event', async
   assert.equal(viaFetch.message, 'HTTP Client Error with status code: 500');
   assert.deepEqual(viaFetch.request, {
     method: 'POST',
-    url: `${ctx.site.url}/api/fail?via=fetch`,
+    url: `${ctx.site.url}/api/fail?via=[Filtered]`,
     headers: { 'User-Agent': userAgent },
   });
   assert.equal(viaFetch.contexts.response.status_code, 500);
@@ -509,7 +512,75 @@ test('httpClientErrors: a 5xx answer to fetch or XHR also sends an event', async
 
   assert.deepEqual(primaryException(viaXhr).mechanism, { type: 'auto.http.client.xhr', handled: false });
   assert.equal(viaXhr.request.method, 'GET');
-  assert.equal(viaXhr.request.url, `${ctx.site.url}/api/fail?via=xhr`);
+  assert.equal(viaXhr.request.url, `${ctx.site.url}/api/fail?via=[Filtered]`);
   assert.equal(viaXhr.contexts.response.status_code, 500);
   assert.ok(viaFetch.sdk.integrations.includes('HttpClient'));
+});
+
+test('without sendDefaultPii no query value of a request or a navigation is recorded', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ httpClientErrors: true });
+
+  await ctx.page.evaluate(async () => {
+    await fetch('/api/ok?email=QVALUE1%40example.com&flag&page=2#frag?x=1');
+    await fetch(new Request('/api/fail?order=QVALUE2'));
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', new URL('/api/ok?q=QVALUE3&q=QVALUE4', location.href));
+      xhr.onloadend = resolve;
+      xhr.send();
+    });
+    history.pushState({}, '', '/orders?customer=QVALUE5#tab?x=y');
+    window.Cronitor.captureMessage('after requests');
+  });
+  await ctx.settle();
+
+  const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'after requests');
+  const event = envelope.event;
+  assert.deepEqual(
+    event.breadcrumbs.filter((b) => b.type === 'http').map((b) => b.data.url),
+    [
+      '/api/ok?email=[Filtered]&flag&page=[Filtered]#frag?x=1',
+      `${ctx.site.url}/api/fail?order=[Filtered]`,
+      `${ctx.site.url}/api/ok?q=[Filtered]&q=[Filtered]`,
+    ],
+  );
+  assert.deepEqual(crumbs(event, 'navigation').map((b) => b.data), [
+    { from: '/', to: '/orders?customer=[Filtered]#tab?x=y' },
+  ]);
+  const asEvent = ctx.sink.envelopes.find((e) => e.event.exception);
+  assert.equal(asEvent.event.request.url, `${ctx.site.url}/api/fail?order=[Filtered]`);
+  for (const { raw } of ctx.sink.envelopes) assert.doesNotMatch(raw.toString('utf8'), /QVALUE/);
+});
+
+test('with sendDefaultPii query values of requests and navigations are kept, except sensitive ones', async (t) => {
+  const ctx = await suite.open(t);
+  await ctx.init({ httpClientErrors: true, sendDefaultPii: true });
+
+  await ctx.page.evaluate(async () => {
+    await fetch('/api/ok?page=2&access_token=SECRET1');
+    await fetch('/api/fail?order=7&password=SECRET2');
+    await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/api/ok?q=shoes&session=SECRET3');
+      xhr.onloadend = resolve;
+      xhr.send();
+    });
+    history.pushState({}, '', '/orders?page=2&reset_token=SECRET4');
+    window.Cronitor.captureMessage('after requests');
+  });
+  await ctx.settle();
+
+  const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'after requests');
+  const event = envelope.event;
+  assert.deepEqual(
+    event.breadcrumbs.filter((b) => b.type === 'http').map((b) => b.data.url),
+    ['/api/ok?page=2&access_token=[Filtered]', '/api/fail?order=7&password=[Filtered]', '/api/ok?q=shoes&session=[Filtered]'],
+  );
+  assert.deepEqual(crumbs(event, 'navigation').map((b) => b.data), [
+    { from: '/', to: '/orders?page=2&reset_token=[Filtered]' },
+  ]);
+  const asEvent = ctx.sink.envelopes.find((e) => e.event.exception);
+  assert.equal(asEvent.event.request.url, `${ctx.site.url}/api/fail?order=7&password=[Filtered]`);
+  for (const { raw } of ctx.sink.envelopes) assert.doesNotMatch(raw.toString('utf8'), /SECRET\d/);
 });

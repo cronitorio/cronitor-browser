@@ -359,6 +359,7 @@ export class CronitorClient {
         inHook: () => this.inHook,
         captureConsoleErrors: Boolean(options.captureConsoleErrors),
         httpClientErrors: Boolean(options.httpClientErrors),
+        sendDefaultPii: options.sendDefaultPii === true,
         nativeAddEventListener: handlerHandle.nativeAddEventListener,
         nativeRemoveEventListener: handlerHandle.nativeRemoveEventListener,
       });

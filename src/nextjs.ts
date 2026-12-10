@@ -19,6 +19,7 @@ import {
   type EventHint,
   type SeverityLevel,
 } from './index.js';
+import { filterUrlQuery } from './context.js';
 import { init as reactInit, ErrorBoundary, reactErrorHandler, withErrorBoundary } from './react.js';
 
 let lastKnownRoute = '';
@@ -26,7 +27,11 @@ let lastKnownRoute = '';
 // One client navigation reaches the SDK twice: through `onRouterTransitionStart`
 // and through the history instrumentation of the browser core (pushState,
 // popstate). The two must leave one breadcrumb.
-/** Where the router said it is going. The history change to it is the same navigation (link, router.push). */
+/**
+ * Where the router said it is going, filtered like the breadcrumb of the
+ * history instrumentation. The history change to it is the same navigation
+ * (link, router.push).
+ */
 let pendingTransitionTo: string | null = null;
 /** The last breadcrumb of the history instrumentation. On back/forward it comes before the router's call. */
 let lastHistoryNavigation: { to: string; data: Record<string, unknown> } | null = null;
@@ -153,9 +158,14 @@ export function onRouterTransitionStart(href: string, navigationType?: string): 
   if (!to || from === to) return;
   lastKnownRoute = to;
 
+  // The breadcrumbs carry the routes with their query filtered (see sendDefaultPii).
+  const sendDefaultPii = client.options.sendDefaultPii === true;
+  const safeFrom = filterUrlQuery(from, sendDefaultPii);
+  const safeTo = filterUrlQuery(to, sendDefaultPii);
+
   const recorded = lastHistoryNavigation;
   lastHistoryNavigation = null;
-  if (recorded && recorded.to === to && currentRoute() === to) {
+  if (recorded && recorded.to === safeTo && currentRoute() === to) {
     // Back or forward: the URL has changed already and the history
     // instrumentation has recorded the navigation. Say what kind it was on
     // that breadcrumb instead of adding a second one.
@@ -163,14 +173,14 @@ export function onRouterTransitionStart(href: string, navigationType?: string): 
     return;
   }
 
-  pendingTransitionTo = to;
+  pendingTransitionTo = safeTo;
   addingTransitionBreadcrumb = true;
   try {
     client.addBreadcrumb({
       category: 'navigation',
       data: {
-        from,
-        to,
+        from: safeFrom,
+        to: safeTo,
         ...(navigationType ? { navigationType } : {}),
       },
     });

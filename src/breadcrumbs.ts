@@ -1,6 +1,7 @@
 import type { Breadcrumb, BreadcrumbHint, EventHint, SeverityLevel } from './types.js';
 import { jsonSafe, nowSeconds, safeString } from './serialize.js';
 import { parseStack } from './stack.js';
+import { filterUrlQuery } from './context.js';
 
 export interface BreadcrumbHooks {
   addBreadcrumb: (crumb: Breadcrumb, hint?: BreadcrumbHint) => void;
@@ -11,6 +12,8 @@ export interface BreadcrumbHooks {
   inHook: () => boolean;
   captureConsoleErrors: boolean;
   httpClientErrors: boolean;
+  /** Keep query values in the URLs of breadcrumbs (sensitive names are filtered either way). */
+  sendDefaultPii: boolean;
   nativeAddEventListener?: typeof EventTarget.prototype.addEventListener;
   nativeRemoveEventListener?: typeof EventTarget.prototype.removeEventListener;
 }
@@ -107,6 +110,8 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
   nativeConsoleWarn: (...args: unknown[]) => void;
 } {
   const cleanups: Array<() => void> = [];
+  // Every URL that a breadcrumb or an HTTP client event records goes through this.
+  const safeUrl = (rawUrl: string): string => filterUrlQuery(rawUrl, hooks.sendDefaultPii);
   const addListener =
     hooks.nativeAddEventListener ||
     (typeof EventTarget !== 'undefined' ? EventTarget.prototype.addEventListener : undefined);
@@ -248,7 +253,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
               const crumb: Breadcrumb = {
                 type: 'http',
                 category: 'fetch',
-                data: { method, url: rawUrl, status_code: status },
+                data: { method, url: safeUrl(rawUrl), status_code: status },
               };
               if (status >= 500) crumb.level = 'error';
               else if (status >= 400) crumb.level = 'warning';
@@ -266,7 +271,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   mechanism: { type: 'auto.http.client.fetch', handled: false },
                   request: {
                     method,
-                    url: resolveFullUrl(rawUrl),
+                    url: safeUrl(resolveFullUrl(rawUrl)),
                     headers:
                       typeof navigator !== 'undefined' && navigator.userAgent
                         ? { 'User-Agent': navigator.userAgent }
@@ -295,7 +300,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   type: 'http',
                   category: 'fetch',
                   level: 'error',
-                  data: { method, url: rawUrl },
+                  data: { method, url: safeUrl(rawUrl) },
                 },
                 { input: [input, init] },
               );
@@ -359,7 +364,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
               const crumb: Breadcrumb = {
                 type: 'http',
                 category: 'xhr',
-                data: { method: meta.method, url: meta.url, status_code: status },
+                data: { method: meta.method, url: safeUrl(meta.url), status_code: status },
               };
               if (status >= 500 || status === 0) crumb.level = 'error';
               else if (status >= 400) crumb.level = 'warning';
@@ -374,7 +379,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
                   mechanism: { type: 'auto.http.client.xhr', handled: false },
                   request: {
                     method: meta.method,
-                    url: resolveFullUrl(meta.url),
+                    url: safeUrl(resolveFullUrl(meta.url)),
                     headers:
                       typeof navigator !== 'undefined' && navigator.userAgent
                         ? { 'User-Agent': navigator.userAgent }
@@ -407,6 +412,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
   }
 
   // 5. Navigation breadcrumbs (pushState, replaceState, popstate, hashchange)
+  // Compared as they are, sent filtered: a change of a query value alone is a navigation.
   let lastHref = currentHrefPath();
   const recordNav = () => {
     const to = currentHrefPath();
@@ -416,7 +422,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
     lastHref = to;
     hooks.addBreadcrumb({
       category: 'navigation',
-      data: { from, to },
+      data: { from: safeUrl(from), to: safeUrl(to) },
       timestamp: nowSeconds(),
     });
   };
