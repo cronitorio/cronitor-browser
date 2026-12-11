@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import zlib from 'node:zlib';
-import { DIST, useBrowser } from './harness.mjs';
+import { DIST, SDK_VERSION, useBrowser } from './harness.mjs';
 import { CLIENT_KEY, openRum } from './rum-harness.mjs';
 
 const suite = useBrowser();
@@ -60,6 +60,15 @@ for (const order of ['snippet-first', 'script-first']) {
     assert.equal(ctx.pageErrors.length, 1, 'only the error of the page itself');
   });
 }
+
+test('window.cronitor.version says which script a page got', async (t) => {
+  // The CDN keeps script.js for a day, so two versions are live during a rollout.
+  const ctx = await openRum(suite, t, {
+    path: (rum) => `/rum-script-snippet-first.html?sink=${encodeURIComponent(rum.url)}`,
+    ready: scriptReady,
+  });
+  assert.equal(await ctx.page.evaluate(() => window.cronitor.version), SDK_VERSION);
+});
 
 test('dist/script.js is one minified classic script within the size budget, with no error SDK code', () => {
   const source = fs.readFileSync(path.join(DIST, 'script.js'), 'utf8');

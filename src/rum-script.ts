@@ -10,6 +10,7 @@
 // then takes the place of the stub. Neither order of the two scripts loses a command.
 import { applyDeviceToggle, captureError, config, log, track } from './rum-core.js';
 import type { CronitorRUMConfig, CronitorRUMEvent } from './rum-core.js';
+import { SDK_VERSION } from './version.js';
 
 type Queue = ArrayLike<unknown>[];
 
@@ -30,6 +31,9 @@ function cronitor(command?: unknown, value?: unknown, dimensions?: unknown): voi
     log('Command failed', err, true);
   }
 }
+
+// The CDN keeps this script for a day. The version says which one a page got.
+cronitor.version = SDK_VERSION;
 
 const target = window as unknown as { cronitor?: { q?: Queue } | typeof cronitor };
 const queued: Queue = (target.cronitor && (target.cronitor as { q?: Queue }).q) || [];

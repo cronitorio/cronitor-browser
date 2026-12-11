@@ -72,6 +72,9 @@ await esbuild.build({
   target: 'es2017',
   sourcemap: false,
   outfile: path.join(dist, 'script.js'),
+  define: {
+    __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
+  },
   logLevel: 'warning',
 });
 

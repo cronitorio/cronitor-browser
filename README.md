@@ -358,7 +358,7 @@ Or with the script tag, which needs no build step:
 cronitor('track', 'Signup');
 ```
 
-`npm run build` writes the script-tag bundle to `dist/script.js`.
+`npm run build` writes the script-tag bundle to `dist/script.js`. On a page, `window.cronitor.version` is the SDK version of the script that the page got.
 
 ### RUM in Next.js
 
