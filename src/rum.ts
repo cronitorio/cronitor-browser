@@ -56,6 +56,8 @@ const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_\-.]{0,63}$/;
 
 let current: CronitorRUMConfig = defaults();
 let initialPageLoadSent = false;
+let previousPageviewUrl: string | undefined;
+let historyPatched = false;
 
 function defaults(): CronitorRUMConfig {
   return { ingestionHost: 'https://rum.cronitor.io', debug: false, enabled: true, trackMode: 'off' };
@@ -82,6 +84,7 @@ export function config(params: CronitorRUMConfig): void {
   const hadKey = Boolean(current.clientKey);
   current = { ...current, ...params };
   const mode = current.trackMode;
+  if (mode === 'history') patchHistory();
   if ((mode === 'pageload' || mode === 'history') && !hadKey && current.clientKey) {
     track('Pageview');
   }
@@ -125,7 +128,28 @@ function shouldCollect(event: CronitorRUMEvent): boolean {
     log('Skipping event collection, navigation is automated', undefined, true);
     return false;
   }
+  // An SSR framework can report the same page twice when it refreshes on the client.
+  if (event.event_name === 'Pageview') {
+    const previous = previousPageviewUrl;
+    previousPageviewUrl = event.url;
+    if (previous && previous === event.url) {
+      log('Skipping event collection, duplicate pageview detected');
+      return false;
+    }
+  }
   return true;
+}
+
+/** One Pageview for each `pushState` and `popstate`. The function it replaces is called first. */
+function patchHistory(): void {
+  if (historyPatched || !window.history.pushState) return;
+  historyPatched = true;
+  const original = window.history.pushState;
+  window.history.pushState = function (this: History, ...args: Parameters<History['pushState']>) {
+    original.apply(this, args);
+    track('Pageview');
+  };
+  window.addEventListener('popstate', () => track('Pageview'));
 }
 
 function send(event: CronitorRUMEvent): void {
