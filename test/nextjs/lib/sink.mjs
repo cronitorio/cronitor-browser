@@ -17,9 +17,139 @@ function parseEnvelope(raw) {
   return { header, items };
 }
 
+const SOURCEMAP_UPLOAD_RE = /^\/api\/error-apps\/(app_[0-9a-f]{16})\/sourcemaps$/;
+const JS_EXT_RE = /\.(?:[cm]?js)$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseMultipart(body, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^\s;]+))/.exec(contentType || '');
+  if (!m) throw new Error('missing multipart boundary');
+  const boundary = m[1] || m[2];
+  const delim = Buffer.from(`--${boundary}`);
+  const parts = [];
+
+  let idx = body.indexOf(delim);
+  while (idx !== -1) {
+    let start = idx + delim.length;
+    if (body[start] === 45 && body[start + 1] === 45) break;
+    if (body[start] === 13 && body[start + 1] === 10) start += 2;
+    const nextIdx = body.indexOf(delim, start);
+    if (nextIdx === -1) break;
+    let end = nextIdx;
+    if (end >= 2 && body[end - 2] === 13 && body[end - 1] === 10) end -= 2;
+
+    const chunk = body.subarray(start, end);
+    const sep = chunk.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const headerText = chunk.subarray(0, sep).toString('utf8');
+      const data = chunk.subarray(sep + 4);
+      const disp = /content-disposition:\s*form-data;\s*([^\r\n]+)/i.exec(headerText)?.[1] ?? '';
+      const field = /\bname="([^"]+)"/.exec(disp)?.[1] ?? '';
+      const filename = /\bfilename="([^"]+)"/.exec(disp)?.[1] ?? null;
+      parts.push({ field, filename, bytes: data });
+    }
+    idx = nextIdx;
+  }
+  return parts;
+}
+
+function handleSourcemapUpload(appKey, req, rawBuf) {
+  let rawParts;
+  try {
+    rawParts = parseMultipart(rawBuf, req.headers['content-type']);
+  } catch (err) {
+    return { status: 400, body: { error: String(err) }, upload: null };
+  }
+
+  const files = rawParts.filter((p) => p.field === 'file');
+  const names = rawParts.filter((p) => p.field === 'name').map((p) => p.bytes.toString('utf8'));
+  const releasePart = rawParts.find((p) => p.field === 'release');
+  const release = releasePart ? releasePart.bytes.toString('utf8') : null;
+  const debugIdPart = rawParts.find((p) => p.field === 'debug_id');
+
+  if (files.length === 0) {
+    return { status: 400, body: { error: "At least one 'file' upload is required." }, upload: null };
+  }
+  if (names.length > 0 && names.length !== files.length) {
+    return { status: 400, body: { error: "Pass one 'name' per 'file' part." }, upload: null };
+  }
+
+  const parts = files.map((f, i) => ({
+    name: names[i] ?? f.filename ?? '',
+    filename: f.filename ?? '',
+    bytes: f.bytes,
+    isJs: JS_EXT_RE.test(f.filename ?? ''),
+  }));
+
+  const mapParts = parts.filter((p) => !p.isJs);
+  const jsParts = parts.filter((p) => p.isJs);
+  if (jsParts.length > 0) {
+    return { status: 400, body: { error: 'Expected source map uploads only (no JS file parts).' }, upload: null };
+  }
+  if (mapParts.length === 0) {
+    return { status: 400, body: { error: "At least one source map 'file' upload is required." }, upload: null };
+  }
+  if (debugIdPart && mapParts.length > 1) {
+    return { status: 400, body: { error: "'debug_id' can only be specified for a single map." }, upload: null };
+  }
+
+  const seenDebugIds = new Set();
+  const responseData = [];
+  for (const mp of mapParts) {
+    let parsed;
+    try {
+      parsed = JSON.parse(mp.bytes.toString('utf8'));
+    } catch {
+      return { status: 400, body: { error: 'Source map must be valid UTF-8 JSON.' }, upload: null };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { status: 400, body: { error: 'Source map must be a JSON object.' }, upload: null };
+    }
+    if ('sections' in parsed) {
+      return { status: 400, body: { error: "Indexed source maps ('sections') are not supported." }, upload: null };
+    }
+    if (parsed.version !== 3) {
+      return { status: 400, body: { error: 'Source map version must be 3.' }, upload: null };
+    }
+    if (typeof parsed.mappings !== 'string' || !Array.isArray(parsed.sources)) {
+      return { status: 400, body: { error: "Source map must include 'mappings' and 'sources'." }, upload: null };
+    }
+    const dbg = parsed.debug_id || parsed.debugId || null;
+    if (dbg) {
+      if (typeof dbg !== 'string' || !UUID_RE.test(dbg)) {
+        return { status: 400, body: { error: 'Source map debug_id must be a valid UUID.' }, upload: null };
+      }
+      if (seenDebugIds.has(dbg)) {
+        return { status: 400, body: { error: `Duplicate debug_id '${dbg}' in the same upload.` }, upload: null };
+      }
+      seenDebugIds.add(dbg);
+    }
+    responseData.push({
+      id: `sm_${responseData.length}`,
+      name: mp.name.endsWith('.map') ? mp.name.slice(0, -4) : mp.name,
+      release,
+      debug_id: dbg,
+      size: mp.bytes.byteLength,
+    });
+  }
+
+  return {
+    status: 201,
+    body: { data: responseData },
+    upload: {
+      appKey,
+      authorization: req.headers.authorization ?? null,
+      release,
+      parts,
+    },
+  };
+}
+
 export async function startSink({ saveDir } = {}) {
   /** Every request the sink received, in arrival order. */
   const requests = [];
+  /** Source map uploads received on POST /api/error-apps/<key>/sourcemaps. */
+  const sourcemapUploads = [];
   const waiters = new Set();
   /** How long the sink holds its answer back (a slow ingest). The request is recorded at once. */
   let responseDelayMs = 0;
@@ -32,8 +162,21 @@ export async function startSink({ saveDir } = {}) {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8');
+      const rawBuf = Buffer.concat(chunks);
       const url = new URL(req.url, 'http://sink.invalid');
+      const smMatch = req.method === 'POST' ? SOURCEMAP_UPLOAD_RE.exec(url.pathname) : null;
+      if (smMatch) {
+        const handled = handleSourcemapUpload(smMatch[1], req, rawBuf);
+        if (handled.upload) {
+          sourcemapUploads.push(handled.upload);
+        }
+        res.writeHead(handled.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(handled.body));
+        notify();
+        return;
+      }
+
+      const raw = rawBuf.toString('utf8');
       const record = {
         index: requests.length,
         receivedAt: Date.now(),
@@ -184,6 +327,7 @@ export async function startSink({ saveDir } = {}) {
     port,
     url: `http://127.0.0.1:${port}`,
     requests,
+    sourcemapUploads,
     matching,
     waitFor,
     waitForAnswered,

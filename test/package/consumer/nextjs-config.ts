@@ -1,0 +1,88 @@
+// A strict TypeScript consumer of `cronitor-browser/nextjs/config`, as in next.config.ts.
+import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+import type { CronitorConfigOptions, NextConfigObjectLike } from 'cronitor-browser/nextjs/config';
+
+// Structural mirror of Next.js's own NextConfig (no index signatures, webpack nullable).
+interface StrictWebpackConfigContext {
+  dir: string;
+  dev: boolean;
+  isServer: boolean;
+  buildId: string;
+}
+
+type StrictNextJsWebpackConfig = (config: any, context: StrictWebpackConfigContext) => any;
+
+interface StrictNextConfig {
+  distDir?: string;
+  basePath?: string;
+  assetPrefix?: string;
+  poweredByHeader?: boolean;
+  productionBrowserSourceMaps?: boolean;
+  compiler?: {
+    styledComponents?: boolean;
+    runAfterProductionCompile?: (metadata: { projectDir: string; distDir: string }) => Promise<void>;
+  };
+  webpack?: StrictNextJsWebpackConfig | null;
+}
+
+const options: CronitorConfigOptions = {
+  appKey: 'app_0123456789abcdef',
+  release: 'web@1.0.0',
+  deleteSourceMapsAfterUpload: true,
+};
+
+const baseConfig: NextConfigObjectLike = {
+  poweredByHeader: false,
+  basePath: '/docs',
+};
+
+export const objectConfig: NextConfigObjectLike = withCronitorConfig(baseConfig, options);
+
+const strictNextConfig: StrictNextConfig = {
+  poweredByHeader: false,
+  assetPrefix: 'https://cdn.example.com',
+  webpack: null,
+};
+
+export const strictObjectConfig: StrictNextConfig = withCronitorConfig(strictNextConfig, options);
+
+export const strictSyncFnConfig: (
+  phase: string,
+  context: { defaultConfig: StrictNextConfig },
+) => StrictNextConfig = withCronitorConfig(
+  (_phase: string, { defaultConfig }: { defaultConfig: StrictNextConfig }): StrictNextConfig => ({
+    ...defaultConfig,
+    poweredByHeader: false,
+  }),
+  options,
+);
+
+export const strictAsyncFnConfig: (
+  phase: string,
+  context: { defaultConfig: StrictNextConfig },
+) => Promise<StrictNextConfig> = withCronitorConfig(
+  async (_phase: string, { defaultConfig }: { defaultConfig: StrictNextConfig }): Promise<StrictNextConfig> => ({
+    ...defaultConfig,
+    poweredByHeader: false,
+  }),
+  options,
+);
+
+export const syncFnConfig = withCronitorConfig(
+  (_phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
+    ...defaultConfig,
+    poweredByHeader: false,
+  }),
+  options,
+);
+
+export const asyncFnConfig = withCronitorConfig(
+  async (_phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
+    ...defaultConfig,
+    poweredByHeader: false,
+  }),
+  options,
+);
+
+// @ts-expect-error timeoutMs must be a number
+withCronitorConfig(baseConfig, { timeoutMs: '30s' });

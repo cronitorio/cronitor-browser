@@ -879,6 +879,11 @@ const browserScenarios = [
         t.equal(exc?.value, `handler boom ${sid}`, 'exception value');
         t.equal(exc?.mechanism, HANDLER_ERROR_MECHANISM, 'mechanism');
         checkBrowserFrames(t, ctx, event);
+        const debugIds = (event.debug_meta?.images ?? []).map((img) => img.debug_id).filter(Boolean);
+        t.ok(debugIds.length > 0, 'event.debug_meta.images carries at least one debug_id');
+        for (const id of debugIds) {
+          t.ok(ctx.uploadedDebugIds.has(id.toLowerCase()), `debug_id ${id} matches an uploaded source map`);
+        }
       });
     },
   },

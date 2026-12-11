@@ -48,6 +48,7 @@ const EXPORTS = {
     'init', 'onRequestError', 'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext',
     'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
+  'cronitor-browser/nextjs/config': ['withCronitorConfig'],
   'cronitor-browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'cronitorDebugIds', 'generateDebugId'],
 };
 const NEEDS_REACT = ['cronitor-browser/react', 'cronitor-browser/nextjs', 'cronitor-browser/nextjs/rum'];
@@ -139,7 +140,7 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
 test('every path that package.json points to is in the tarball', () => {
   const files = new Set(packed.files.map((file) => `./${file.path}`));
   const targets = [PKG.main, PKG.module, PKG.types];
-  assert.deepEqual(Object.keys(PKG.exports), ['.', './rum', './react', './nextjs', './nextjs/rum', './nextjs/server', './debug-ids', './package.json']);
+  assert.deepEqual(Object.keys(PKG.exports), ['.', './rum', './react', './nextjs', './nextjs/rum', './nextjs/server', './nextjs/config', './debug-ids', './package.json']);
   // Tools read the manifest of a package: a bundler for `sideEffects`, a script for the version.
   assert.equal(PKG.exports['./package.json'], './package.json');
   for (const [subpath, conditions] of Object.entries(PKG.exports)) {
@@ -209,6 +210,54 @@ for (const [specifier, names] of Object.entries(EXPORTS)) {
     });
   }
 }
+
+test('nextjs/config detects next installed beside the package in both ESM and CJS regardless of cwd', () => {
+  const beside = path.join(work, 'beside-next');
+  const unrelatedCwd = path.join(work, 'unrelated-cwd');
+  fs.mkdirSync(path.join(beside, 'node_modules', 'next'), { recursive: true });
+  fs.mkdirSync(unrelatedCwd, { recursive: true });
+  fs.cpSync(
+    path.join(bare, 'node_modules', 'cronitor-browser'),
+    path.join(beside, 'node_modules', 'cronitor-browser'),
+    { recursive: true },
+  );
+  fs.writeFileSync(
+    path.join(beside, 'node_modules', 'next', 'package.json'),
+    JSON.stringify({ name: 'next', version: '16.5.1' }),
+  );
+
+  const esmEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.mjs');
+  const cjsEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.cjs');
+
+  const esmOut = JSON.parse(
+    run(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { withCronitorConfig } from ${JSON.stringify(esmEntry)};` +
+          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+          `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
+      ],
+      unrelatedCwd,
+    ),
+  );
+  assert.deepEqual(esmOut, { maps: true, hasHook: true, hasWebpack: false });
+
+  const cjsOut = JSON.parse(
+    run(
+      process.execPath,
+      [
+        '-e',
+        `const { withCronitorConfig } = require(${JSON.stringify(cjsEntry)});` +
+          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+          `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
+      ],
+      unrelatedCwd,
+    ),
+  );
+  assert.deepEqual(cjsOut, { maps: true, hasHook: true, hasWebpack: false });
+});
 
 test('the require and import builds share one client', () => {
   fs.writeFileSync(
@@ -323,7 +372,7 @@ function declarationsUsed(listing) {
     .map((line) => path.basename(line.trim()));
 }
 
-const ENTRY_DECLARATIONS = ['index', 'rum', 'react', 'nextjs', 'nextjs-rum', 'nextjs-server', 'debug-ids'];
+const ENTRY_DECLARATIONS = ['index', 'rum', 'react', 'nextjs', 'nextjs-rum', 'nextjs-server', 'nextjs-config', 'debug-ids'];
 
 test('a strict TypeScript ES module consumer typechecks under moduleResolution node16', () => {
   const used = declarationsUsed(typecheck('ts-node16-esm', { module: 'node16', moduleResolution: 'node16' }, consumerSources('.mts')));
