@@ -1,6 +1,6 @@
 {
   "name": "cronitor-browser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cronitor browser SDK: error tracking and real user monitoring, with React, Next.js, and debug ID support",
   "license": "MIT",
   "repository": {
