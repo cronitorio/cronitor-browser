@@ -1141,9 +1141,18 @@ function applyCronitorConfig(
         const resolvedDistDir = path.isAbsolute(distDir)
           ? distDir
           : path.resolve(projectDir, distDir);
-        await runForStaticDir(path.join(resolvedDistDir, 'static'));
+        const staticDir = path.join(resolvedDistDir, 'static');
+        try {
+          await runForStaticDir(staticDir);
+        } finally {
+          handledStaticDirs?.delete(getRunGuardKey(staticDir));
+        }
       },
     };
+  }
+
+  if (hookMode === 'both' && result.turbopack === undefined && result.experimental?.turbo === undefined) {
+    result.turbopack = {};
   }
 
   if (hookMode === 'webpack' || hookMode === 'both') {

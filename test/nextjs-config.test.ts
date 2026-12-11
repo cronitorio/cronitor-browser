@@ -1423,6 +1423,7 @@ describe('withCronitorConfig', () => {
       assert.equal(layoutA.productionBrowserSourceMaps, true);
       assert.equal(typeof layoutA.compiler?.runAfterProductionCompile, 'function');
       assert.equal(typeof layoutA.webpack, 'function');
+      assert.deepEqual(layoutA.turbopack, {}, 'turbopack key keeps Next 16 from rejecting the webpack hook');
 
       const sampleA = writeSampleChunk(projectDir);
       uploadHits = 0;
@@ -1438,6 +1439,16 @@ describe('withCronitorConfig', () => {
       assert.equal(fs.existsSync(sampleA.mapPath), false);
       assert.match(fs.readFileSync(sampleA.jsPath, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
 
+      const sampleA2 = writeSampleChunk(projectDir);
+      uploadHits = 0;
+      const wpCfgA2 = layoutA.webpack!({ plugins: [] }, { dev: false, isServer: false, dir: projectDir });
+      const fakeWpA2 = makeFakeWebpackCompiler(path.join(projectDir, '.next'));
+      (wpCfgA2.plugins![0] as { apply: (c: typeof fakeWpA2.compiler) => void }).apply(fakeWpA2.compiler);
+      await fakeWpA2.emit();
+      await layoutA.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir });
+      assert.equal(uploadHits, 1, 'layout (a): a second build in the same process uploads again');
+      assert.equal(fs.existsSync(sampleA2.mapPath), false);
+
       // Layout (b): cwd root has Next 14 + module-local Next 16 -> both hooks installed, runs once.
       process.chdir(monoDir);
       const layoutB = localMod.withCronitorConfig(
@@ -1451,11 +1462,11 @@ describe('withCronitorConfig', () => {
       const sampleB = writeSampleChunk(projectDir);
       uploadHits = 0;
       uploadedNames.length = 0;
-      await layoutB.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir });
       const wpCfgB = layoutB.webpack!({ plugins: [] }, { dev: false, isServer: false, dir: projectDir });
       const fakeWpB = makeFakeWebpackCompiler(path.join(projectDir, '.next'));
       (wpCfgB.plugins![0] as { apply: (c: typeof fakeWpB.compiler) => void }).apply(fakeWpB.compiler);
       await fakeWpB.emit();
+      await layoutB.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir });
       assert.equal(uploadHits, 1, 'layout (b): only the first hook uploads');
       assert.deepEqual(uploadedNames, ['~/_next/static/chunks/app.js.map']);
       assert.equal(fs.existsSync(sampleB.mapPath), false);
