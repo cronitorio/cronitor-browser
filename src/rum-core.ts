@@ -116,7 +116,7 @@ export function load(clientKey: string, conf: CronitorRUMConfig = {}): void {
   if (typeof window === 'undefined') return;
   applyDeviceToggle();
   // A project that imports the SDK usually sends its own Pageviews (see the Next.js hook).
-  config({ clientKey, trackMode: 'off', ...conf });
+  config({ clientKey, ...conf, trackMode: conf.trackMode ?? 'off' });
 }
 
 /**
@@ -151,7 +151,13 @@ function disabledOnDevice(): boolean {
 export function config(params: CronitorRUMConfig): void {
   if (typeof window === 'undefined') return;
   const hadKey = Boolean(current.clientKey);
-  current = { ...current, ...params };
+  // An option that is undefined keeps its value: callers build options from optional
+  // values, for example `{ ingestionHost: process.env.RUM_HOST }`.
+  const next = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined) next[key] = value;
+  }
+  current = next as CronitorRUMConfig;
   const mode = current.trackMode;
   if (mode === 'history') patchHistory();
   if ((mode === 'pageload' || mode === 'history') && !hadKey && current.clientKey) {
@@ -207,6 +213,7 @@ function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void
     url: pageUrl(),
     referrer: referrer(),
     language: navigator.language,
+    connection_type: connectionType(),
     screen_width: window.innerWidth,
     timezone: timezone(),
     ...utmParams(),
@@ -291,7 +298,7 @@ function patchHistory(): void {
 }
 
 function send(event: CronitorRUMEvent): void {
-  const url = `${current.ingestionHost}/api/rum/events`;
+  const url = `${String(current.ingestionHost).replace(/\/+$/, '')}/api/rum/events`;
   const body = JSON.stringify(event);
   try {
     if (navigator.sendBeacon) {
@@ -347,6 +354,12 @@ function utmParams(): Partial<CronitorRUMEvent> {
     utm_content: queryValue(/[?&](utm_content)=([^?&]+)/),
     utm_term: queryValue(/[?&](utm_term)=([^?&]+)/),
   };
+}
+
+/** `4g`, `3g`, ... where the browser has the Network Information API. */
+function connectionType(): string | undefined {
+  const connection = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
+  return connection && connection.effectiveType ? connection.effectiveType : undefined;
 }
 
 function timezone(): string | undefined {

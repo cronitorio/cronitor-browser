@@ -47,7 +47,8 @@ function watchLCP(report: VitalReport): void {
     read(observer.takeRecords());
     done = true;
     observer.disconnect();
-    if (value !== undefined) report('lcp', value);
+    // Whole milliseconds: the ingest schema reads LCP as an integer.
+    if (value !== undefined) report('lcp', Math.round(value));
   };
   for (const type of ['keydown', 'click']) {
     window.addEventListener(type, finish, { once: true, capture: true });

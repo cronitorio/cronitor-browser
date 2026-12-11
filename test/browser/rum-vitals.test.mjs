@@ -26,6 +26,7 @@ test('LCP is sent once, at the first interaction', async (t) => {
   assert.equal(event.url, 'http://127.0.0.1/rum.html');
   assert.equal(typeof event.web_vital_lcp, 'number');
   assert.ok(event.web_vital_lcp > 0 && event.web_vital_lcp < 60_000, `${event.web_vital_lcp} ms`);
+  assert.equal(Number.isInteger(event.web_vital_lcp), true, 'the ingest schema reads LCP as an integer');
   assert.equal('web_vital_cls' in event, false, 'one metric for each event');
 
   await ctx.page.click('#main');
