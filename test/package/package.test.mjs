@@ -32,6 +32,7 @@ const EXPORTS = {
     'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId', 'parseStack', 'Scope',
     'CronitorClient',
   ],
+  'cronitor-browser/rum': ['load', 'config', 'track'],
   'cronitor-browser/react': [
     'init', 'ErrorBoundary', 'withErrorBoundary', 'reactErrorHandler', 'captureException', 'captureMessage',
     'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush',
@@ -135,7 +136,7 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
 test('every path that package.json points to is in the tarball', () => {
   const files = new Set(packed.files.map((file) => `./${file.path}`));
   const targets = [PKG.main, PKG.module, PKG.types];
-  assert.deepEqual(Object.keys(PKG.exports), ['.', './react', './nextjs', './nextjs/server', './debug-ids', './package.json']);
+  assert.deepEqual(Object.keys(PKG.exports), ['.', './rum', './react', './nextjs', './nextjs/server', './debug-ids', './package.json']);
   // Tools read the manifest of a package: a bundler for `sideEffects`, a script for the version.
   assert.equal(PKG.exports['./package.json'], './package.json');
   for (const [subpath, conditions] of Object.entries(PKG.exports)) {
@@ -319,7 +320,7 @@ function declarationsUsed(listing) {
     .map((line) => path.basename(line.trim()));
 }
 
-const ENTRY_DECLARATIONS = ['index', 'react', 'nextjs', 'nextjs-server', 'debug-ids'];
+const ENTRY_DECLARATIONS = ['index', 'rum', 'react', 'nextjs', 'nextjs-server', 'debug-ids'];
 
 test('a strict TypeScript ES module consumer typechecks under moduleResolution node16', () => {
   const used = declarationsUsed(typecheck('ts-node16-esm', { module: 'node16', moduleResolution: 'node16' }, consumerSources('.mts')));
