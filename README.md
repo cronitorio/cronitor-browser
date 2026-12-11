@@ -360,11 +360,27 @@ cronitor('track', 'Signup');
 
 `npm run build` writes the script-tag bundle to `dist/script.js`.
 
+### RUM in Next.js
+
+Call `useCronitor` in a client component that every page renders, for example in the root layout. It sends a Pageview for the page load and for each client navigation, in the App Router and in the Pages Router.
+
+```tsx
+'use client';
+import { useCronitor } from 'cronitor-browser/nextjs/rum';
+
+export function Analytics() {
+  useCronitor('your-site-client-key');
+  return null;
+}
+```
+
+The hook follows the History API (`pushState` and back/forward). It needs no `Suspense` boundary. A URL change made with `replaceState` only, for example a query-only update, sends no Pageview; call `track('Pageview')` for that.
+
 ### RUM options
 
 | Option | Default | Effect |
 |---|---|---|
-| `trackMode` | `'off'` for `load()`, `'history'` for the script tag | `'pageload'`: one Pageview for the page load. `'history'`: also one for each `pushState` and `popstate`. `'off'`: call `track('Pageview')` yourself. |
+| `trackMode` | `'off'` for `load()`, `'history'` for the script tag and `useCronitor` | `'pageload'`: one Pageview for the page load. `'history'`: also one for each `pushState` and `popstate`. `'off'`: call `track('Pageview')` yourself. |
 | `environment` | account default | The environment of the events. |
 | `enabled` | `true` | When `false`, nothing is sent. |
 | `autoTrackCoreWebVitals` | `true` | Sends LCP and CLS as `WebVital` events. |
@@ -402,6 +418,15 @@ Differences:
 - Web Vitals are LCP and CLS. FID is not sent; browsers have retired it.
 - `load()` does not set `window.cronitor`. Call `track()` from the import.
 - The script-tag snippet needs no change.
+
+## Migrating from `@cronitorio/cronitor-rum-nextjs`
+
+```diff
+- import { useCronitor } from '@cronitorio/cronitor-rum-nextjs';
++ import { useCronitor } from 'cronitor-browser/nextjs/rum';
+```
+
+`useCronitor(clientKey, config)` keeps its signature. You can remove the `Suspense` boundary that the old hook needed. The differences of the section above also apply.
 
 ## Migrating from `@sentry/browser`
 

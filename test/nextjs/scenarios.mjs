@@ -1128,6 +1128,57 @@ const browserScenarios = [
   },
 ];
 
+// ---- RUM scenarios -----------------------------------------------------------
+
+/**
+ * `useCronitor` from `cronitor-browser/nextjs/rum` follows the History API. A link (push),
+ * then back and forward (traverse), must each leave exactly one Pageview, and RUM must send
+ * nothing else. The RUM events reach the same sink at `/api/rum/events`.
+ */
+function rumNavigation(home, target) {
+  return async function run(ctx) {
+    const { t, sink, sid } = ctx;
+    t.expectedEvents = 4;
+    await withPage(ctx, home, async (page) => {
+      await sink.waitFor(sid, 1);
+      await page.click('#rum-link');
+      await page.waitForSelector('#rum-target');
+      await sink.waitFor(sid, 2);
+      await page.goBack();
+      await page.waitForSelector('#rum-home');
+      await sink.waitFor(sid, 3);
+      await page.goForward();
+      await page.waitForSelector('#rum-target');
+      const records = await sink.waitFor(sid, 4);
+
+      t.equal(records.map((r) => r.path), Array(4).fill('/api/rum/events'), 'the path of each request');
+      const events = records.map((r) => JSON.parse(r.raw));
+      t.equal(events.map((e) => e.event_name), Array(4).fill('Pageview'), 'event names');
+      t.equal(
+        events.map((e) => new URL(e.url).pathname + new URL(e.url).search),
+        [home, target, home, target].map((pathname) => `${pathname}?case=${sid}`),
+        'one Pageview for each navigation, in order',
+      );
+      t.equal(events.map((e) => e.client_key), Array(4).fill('c'.repeat(32)), 'client key');
+      t.ok(typeof events[0].page_load_total === 'number', 'the first Pageview has the navigation timings');
+      t.ok(!('page_load_total' in events[1]), 'a client navigation has no navigation timings');
+    });
+  };
+}
+
+const rumScenarios = [
+  {
+    id: 'rum-app-router-navigation',
+    title: 'useCronitor sends one Pageview per App Router navigation',
+    run: rumNavigation('/rum', '/rum/target'),
+  },
+  {
+    id: 'rum-pages-router-navigation',
+    title: 'useCronitor sends one Pageview per Pages Router navigation',
+    run: rumNavigation('/rum-pages', '/rum-pages-target'),
+  },
+];
+
 export const scenarios = [
   ...serverScenarios('node'),
   ...serverScenarios('edge'),
@@ -1140,4 +1191,5 @@ export const scenarios = [
   ...middlewareScenarios,
   ...controlFlowScenarios,
   ...browserScenarios,
+  ...rumScenarios,
 ];

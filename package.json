@@ -57,6 +57,16 @@
         "default": "./dist/nextjs.cjs"
       }
     },
+    "./nextjs/rum": {
+      "import": {
+        "types": "./dist/nextjs-rum.d.ts",
+        "default": "./dist/nextjs-rum.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs-rum.d.cts",
+        "default": "./dist/nextjs-rum.cjs"
+      }
+    },
     "./nextjs/server": {
       "import": {
         "types": "./dist/nextjs-server.d.ts",

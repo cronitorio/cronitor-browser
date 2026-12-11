@@ -18,6 +18,9 @@ function siblingExternalPlugin(ext, externalSiblings) {
       if (externalSiblings.includes('index')) {
         build.onResolve({ filter: /^\.\/index(?:\.js)?$/ }, () => ({ path: `./index.${ext}`, external: true }));
       }
+      if (externalSiblings.includes('rum')) {
+        build.onResolve({ filter: /^\.\/rum(?:\.js)?$/ }, () => ({ path: `./rum.${ext}`, external: true }));
+      }
       if (externalSiblings.includes('react')) {
         build.onResolve({ filter: /^\.\/react(?:\.js)?$/ }, () => ({ path: `./react.${ext}`, external: true }));
       }
@@ -30,6 +33,8 @@ const entries = [
   { name: 'rum', entry: 'src/rum.ts', platform: 'browser', external: [], siblings: [] },
   { name: 'react', entry: 'src/react.ts', platform: 'browser', external: ['react'], siblings: ['index'] },
   { name: 'nextjs', entry: 'src/nextjs.ts', platform: 'browser', external: ['react', 'next'], siblings: ['index', 'react'] },
+  // A hook is client code. The directive lets a server component import the entry.
+  { name: 'nextjs-rum', entry: 'src/nextjs-rum.ts', platform: 'browser', external: ['react'], siblings: ['rum'], banner: "'use client';" },
   { name: 'nextjs-server', entry: 'src/nextjs-server.ts', platform: 'neutral', external: [], siblings: [] },
   { name: 'debug-ids', entry: 'src/debug-ids.ts', platform: 'node', external: ['node:*', 'esbuild'], siblings: [] },
 ];
@@ -46,6 +51,7 @@ for (const cfg of entries) {
       sourcemap: false,
       external: cfg.external,
       plugins: [siblingExternalPlugin(ext, cfg.siblings)],
+      banner: cfg.banner ? { js: cfg.banner } : undefined,
       outfile: path.join(dist, `${cfg.name}.${ext}`),
       define: {
         __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
@@ -89,6 +95,7 @@ const sizeTargets = [
   ['cronitor-browser/rum', 'src/rum.ts', []],
   ['cronitor-browser/react', 'src/react.ts', ['react']],
   ['cronitor-browser/nextjs', 'src/nextjs.ts', ['react', 'next']],
+  ['cronitor-browser/nextjs/rum', 'src/nextjs-rum.ts', ['react']],
   ['cronitor-browser/nextjs/server', 'src/nextjs-server.ts', []],
 ];
 
