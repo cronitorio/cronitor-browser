@@ -61,6 +61,24 @@ for (const order of ['snippet-first', 'script-first']) {
   });
 }
 
+test('a second script tag for script.js changes nothing', async (t) => {
+  // A tag manager and a template can both add the tag.
+  const ctx = await openRum(suite, t, {
+    path: (rum) => `/rum-script-snippet-first.html?sink=${encodeURIComponent(rum.url)}`,
+    ready: scriptReady,
+  });
+  await ctx.rum.waitForEvents(2);
+  await ctx.page.addScriptTag({ url: '/dist/script.js' });
+  await ctx.page.evaluate(() => {
+    window.cronitor('track', 'AfterSecondTag');
+    history.pushState({}, '', '/settings');
+  });
+  await ctx.rum.waitForEvents(4);
+  const events = await ctx.rum.settle(ctx.page);
+  assert.deepEqual(names(events), ['AfterSecondTag', 'Pageview', 'Pageview', 'QueuedBeforeLoad']);
+  assert.deepEqual(ctx.consoleMessages.filter((m) => m.text.includes('missing clientKey')), []);
+});
+
 test('window.cronitor.version says which script a page got', async (t) => {
   // The CDN keeps script.js for a day, so two versions are live during a rollout.
   const ctx = await openRum(suite, t, {

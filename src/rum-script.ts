@@ -35,10 +35,17 @@ function cronitor(command?: unknown, value?: unknown, dimensions?: unknown): voi
 // The CDN keeps this script for a day. The version says which one a page got.
 cronitor.version = SDK_VERSION;
 
-const target = window as unknown as { cronitor?: { q?: Queue } | typeof cronitor };
-const queued: Queue = (target.cronitor && (target.cronitor as { q?: Queue }).q) || [];
-applyDeviceToggle();
-target.cronitor = cronitor;
-for (let i = 0; i < queued.length; i++) {
-  cronitor(queued[i][0], queued[i][1], queued[i][2]);
+function start(): void {
+  const target = window as unknown as { cronitor?: { q?: Queue; version?: string } | typeof cronitor };
+  // A second tag for this script (a tag manager plus a template) must not replace the
+  // running one: it would start with no configuration.
+  if (target.cronitor && 'version' in target.cronitor) return;
+  const queued: Queue = (target.cronitor && (target.cronitor as { q?: Queue }).q) || [];
+  applyDeviceToggle();
+  target.cronitor = cronitor;
+  for (let i = 0; i < queued.length; i++) {
+    cronitor(queued[i][0], queued[i][1], queued[i][2]);
+  }
 }
+
+start();

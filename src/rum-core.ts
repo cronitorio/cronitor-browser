@@ -87,6 +87,7 @@ export interface CronitorRUMConfig {
   includeURLQueryParams?: string[];
 }
 
+const DEBUG_FLAG = 'cronitor_rum_debug';
 const DISABLE_FLAG = 'cronitor_rum_disable';
 const ENABLE_FLAG = 'cronitor_rum_enable';
 const LOCALHOST = /^localhost$|^127(?:\.[0-9]+){0,2}\.[0-9]+$|^(?:0*:)*?:?0*1$/;
@@ -103,9 +104,15 @@ function defaults(): CronitorRUMConfig {
 }
 
 export function log(message: string, extra?: unknown, critical?: boolean): void {
-  if (!critical && !current.debug) return;
+  // `critical` is for a mistake of the developer. All other lines need debug mode or
+  // `?cronitor_rum_debug` in the URL, so that a customer site has a clean console.
+  if (!critical && !current.debug && !hasDebugFlag()) return;
   if (extra !== undefined) console.log(`[Cronitor RUM] ${message}`, extra);
   else console.log(`[Cronitor RUM] ${message}`);
+}
+
+function hasDebugFlag(): boolean {
+  return typeof window !== 'undefined' && window.location.search.indexOf(DEBUG_FLAG) > -1;
 }
 
 /**
@@ -186,7 +193,7 @@ export function captureError(_event?: unknown, _dimensions?: unknown): void {
 export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> = {}): void {
   if (typeof window === 'undefined') return;
   if (eventName === 'Error') {
-    log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.', undefined, true);
+    log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.');
     return;
   }
   if (eventName !== 'Pageview' || document.readyState === 'complete') {
@@ -259,7 +266,7 @@ function shouldCollect(event: CronitorRUMEvent): boolean {
   if (!current.debug) {
     const skip = skipReason();
     if (skip) {
-      log(`Skipping event collection, ${skip}`, undefined, true);
+      log(`Skipping event collection, ${skip}`);
       return false;
     }
   }

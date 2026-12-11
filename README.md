@@ -389,7 +389,7 @@ The hook follows the History API (`pushState` and back/forward). It needs no `Su
 | `honorDNT` | `false` | Sends nothing when the browser says Do Not Track. |
 | `filterLocalhost` | `false` | Sends nothing from localhost. |
 | `beforeSend` | none | Changes an event, or drops it when the function returns nothing. |
-| `debug` | `false` | Logs to the console, and collects from automated browsers. |
+| `debug` | `false` | Logs to the console, and collects from automated browsers. To see the log on a live site without a code change, add `?cronitor_rum_debug` to the URL. |
 | `ingestionHost` | `https://rum.cronitor.io` | The host of the ingest API. |
 
 ### RUM privacy
