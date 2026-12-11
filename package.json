@@ -27,6 +27,16 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./rum": {
+      "import": {
+        "types": "./dist/rum.d.ts",
+        "default": "./dist/rum.mjs"
+      },
+      "require": {
+        "types": "./dist/rum.d.cts",
+        "default": "./dist/rum.cjs"
+      }
+    },
     "./react": {
       "import": {
         "types": "./dist/react.d.ts",

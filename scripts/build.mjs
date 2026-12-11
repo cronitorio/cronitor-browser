@@ -27,6 +27,7 @@ function siblingExternalPlugin(ext, externalSiblings) {
 
 const entries = [
   { name: 'index', entry: 'src/index.ts', platform: 'browser', external: [], siblings: [] },
+  { name: 'rum', entry: 'src/rum.ts', platform: 'browser', external: [], siblings: [] },
   { name: 'react', entry: 'src/react.ts', platform: 'browser', external: ['react'], siblings: ['index'] },
   { name: 'nextjs', entry: 'src/nextjs.ts', platform: 'browser', external: ['react', 'next'], siblings: ['index', 'react'] },
   { name: 'nextjs-server', entry: 'src/nextjs-server.ts', platform: 'neutral', external: [], siblings: [] },
@@ -71,6 +72,7 @@ for (const file of fs.readdirSync(dist)) {
 // Measure full bundled min+gz size for each browser/edge entrypoint (excluding react/next peer deps).
 const sizeTargets = [
   ['cronitor-browser (core)', 'src/index.ts', []],
+  ['cronitor-browser/rum', 'src/rum.ts', []],
   ['cronitor-browser/react', 'src/react.ts', ['react']],
   ['cronitor-browser/nextjs', 'src/nextjs.ts', ['react', 'next']],
   ['cronitor-browser/nextjs/server', 'src/nextjs-server.ts', []],
