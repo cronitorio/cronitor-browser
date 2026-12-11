@@ -1,6 +1,13 @@
 # cronitor-browser
 
-Browser error-tracking SDK for [Cronitor](https://cronitor.io). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
+Browser SDK for [Cronitor](https://cronitor.io): error tracking and real user monitoring (RUM). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
+
+| You want | Import | Key |
+|---|---|---|
+| Error tracking | `cronitor-browser` (or `/react`, `/nextjs`) | Error App ingest key |
+| Pageviews, Web Vitals, custom events | `cronitor-browser/rum`, or the script tag | Site client key |
+
+The two parts are separate bundles. A site that only uses RUM does not download the error code.
 
 ## Install
 
@@ -326,9 +333,101 @@ A file gets a debug ID only when a source map file is next to it. `injectDebugId
 
 At runtime, the SDK reads both `globalThis._cronitorDebugIds` and `globalThis._sentryDebugIds` and attaches `debug_meta.images` for frames appearing in an event.
 
-## Relationship to `cronitor-rum`
+## Real user monitoring
 
-`@cronitorio/cronitor-rum` collects pageviews and Core Web Vitals using a Site client key. `cronitor-browser` sends full error envelopes (stack traces, breadcrumbs, scope, debug IDs) to Cronitor error tracking using an **Error App ingest key**. Use both side-by-side if you want RUM analytics and full error tracking; avoid enabling RUM's basic error beacon at the same time to prevent double counting.
+`cronitor-browser/rum` sends pageviews, Core Web Vitals (LCP and CLS) and custom events for a Cronitor Site. It is about 3 KB minified and gzipped.
+
+```js
+import * as Cronitor from 'cronitor-browser/rum';
+
+Cronitor.load('your-site-client-key', { trackMode: 'history' });
+Cronitor.track('Signup', { event_group: 'funnel', value: 1 });
+```
+
+Or with the script tag, which needs no build step:
+
+```html
+<script async src="https://rum.cronitor.io/script.js"></script>
+<script>
+  window.cronitor = window.cronitor || function() { (window.cronitor.q = window.cronitor.q || []).push(arguments); };
+  cronitor('config', { clientKey: 'your-site-client-key' });
+</script>
+```
+
+```js
+cronitor('track', 'Signup');
+```
+
+`npm run build` writes the script-tag bundle to `dist/script.js`. On a page, `window.cronitor.version` is the SDK version of the script that the page got.
+
+### RUM in Next.js
+
+Call `useCronitor` in a client component that every page renders, for example in the root layout. It sends a Pageview for the page load and for each client navigation, in the App Router and in the Pages Router.
+
+```tsx
+'use client';
+import { useCronitor } from 'cronitor-browser/nextjs/rum';
+
+export function Analytics() {
+  useCronitor('your-site-client-key');
+  return null;
+}
+```
+
+The hook follows the History API (`pushState` and back/forward). It needs no `Suspense` boundary. A URL change made with `replaceState` only, for example a query-only update, sends no Pageview; call `track('Pageview')` for that.
+
+### RUM options
+
+| Option | Default | Effect |
+|---|---|---|
+| `trackMode` | `'off'` for `load()`, `'history'` for the script tag and `useCronitor` | `'pageload'`: one Pageview for the page load. `'history'`: also one for each `pushState` and `popstate`. `'off'`: call `track('Pageview')` yourself. |
+| `environment` | account default | The environment of the events. |
+| `enabled` | `true` | When `false`, nothing is sent. |
+| `autoTrackCoreWebVitals` | `true` | Sends LCP and CLS as `WebVital` events. |
+| `includeURLQueryParams` | `[]` | The query parameters to send with the URL. |
+| `includeURLFragment` | `false` | Sends the part of the URL after `#`. |
+| `honorDNT` | `false` | Sends nothing when the browser says Do Not Track. |
+| `filterLocalhost` | `false` | Sends nothing from localhost. |
+| `beforeSend` | none | Changes an event, or drops it when the function returns nothing. |
+| `debug` | `false` | Logs to the console, and collects from automated browsers. To see the log on a live site without a code change, add `?cronitor_rum_debug` to the URL. |
+| `ingestionHost` | `https://rum.cronitor.io` | The host of the ingest API. |
+
+### RUM privacy
+
+- The URL is sent without its query and fragment unless you name parameters in `includeURLQueryParams` or set `includeURLFragment`. UTM parameters (`utm_*`, `ref`, `source`) are sent.
+- The referrer is sent without its query, and only when it is on another host.
+- No cookies are set. A visitor can turn RUM off on a device with `?cronitor_rum_disable` on any page of the site, and on again with `?cronitor_rum_enable`; this choice is kept in `localStorage`.
+- Nothing is sent from automated browsers (`navigator.webdriver`) or `file:` pages. A page that the browser prerenders (Speculation Rules) sends its events only when the visitor opens it.
+- RUM writes nothing to the console of a visitor unless `debug` is on or the URL has `?cronitor_rum_debug`.
+
+### RUM and errors
+
+RUM does not report errors. Use `init()` of `cronitor-browser` for that; it sends the stack trace, breadcrumbs and scope to error tracking. Thus one error is never reported twice, also when a page has both the script tag and the error SDK.
+
+## Migrating from `@cronitorio/cronitor-rum`
+
+Change the import. The functions and the options keep their names.
+
+```diff
+- import * as Cronitor from '@cronitorio/cronitor-rum';
++ import * as Cronitor from 'cronitor-browser/rum';
+```
+
+Differences:
+
+- `Error` events are not sent. `captureError()` and the `autoTrackErrors` option remain so that your code compiles, but they do nothing. Add `cronitor-browser` error tracking in their place.
+- Web Vitals are LCP and CLS. FID is not sent; browsers have retired it.
+- `load()` does not set `window.cronitor`. Call `track()` from the import.
+- The script-tag snippet needs no change.
+
+## Migrating from `@cronitorio/cronitor-rum-nextjs`
+
+```diff
+- import { useCronitor } from '@cronitorio/cronitor-rum-nextjs';
++ import { useCronitor } from 'cronitor-browser/nextjs/rum';
+```
+
+`useCronitor(clientKey, config)` keeps its signature. You can remove the `Suspense` boundary that the old hook needed. The differences of the section above also apply.
 
 ## Migrating from `@sentry/browser`
 

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>cronitor-browser RUM test page with a slow load</title>
+  </head>
+  <body>
+    <main id="main">RUM</main>
+    <!-- Holds the load event back for 400 ms. -->
+    <img src="/slow.png" alt="" />
+    <script type="module">
+      import * as CronitorRum from '/dist/rum.mjs';
+      const sent = [];
+      const original = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = (url, body) => {
+        sent.push(JSON.parse(body).event_name);
+        return original(url, body);
+      };
+      CronitorRum.load('c'.repeat(32), {
+        ingestionHost: new URLSearchParams(location.search).get('sink'),
+        trackMode: 'pageload',
+        autoTrackCoreWebVitals: false,
+        debug: true,
+      });
+      CronitorRum.track('Early');
+      // `?leave`: the visitor goes away before the load event.
+      if (new URLSearchParams(location.search).has('leave')) {
+        window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      }
+      window.sentBeforeLoad = sent.slice();
+    </script>
+  </body>
+</html>

@@ -32,6 +32,7 @@ const EXPORTS = {
     'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId', 'parseStack', 'Scope',
     'CronitorClient',
   ],
+  'cronitor-browser/rum': ['load', 'config', 'track', 'captureError'],
   'cronitor-browser/react': [
     'init', 'ErrorBoundary', 'withErrorBoundary', 'reactErrorHandler', 'captureException', 'captureMessage',
     'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush',
@@ -42,13 +43,14 @@ const EXPORTS = {
     'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras',
     'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
+  'cronitor-browser/nextjs/rum': ['useCronitor'],
   'cronitor-browser/nextjs/server': [
     'init', 'onRequestError', 'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext',
     'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
   'cronitor-browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'cronitorDebugIds', 'generateDebugId'],
 };
-const NEEDS_REACT = ['cronitor-browser/react', 'cronitor-browser/nextjs'];
+const NEEDS_REACT = ['cronitor-browser/react', 'cronitor-browser/nextjs', 'cronitor-browser/nextjs/rum'];
 
 // Prints `{ exportName: typeof value }` for one specifier. There is no `window` in Node.
 const PROBE_CJS = `
@@ -120,9 +122,11 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
   const files = packed.files.map((file) => file.path).sort();
 
   const unexpected = files.filter(
-    (file) => !/^(?:package\.json|README\.md|LICENSE|dist\/[\w-]+\.(?:mjs|cjs|d\.ts|d\.cts))$/.test(file),
+    (file) => !/^(?:package\.json|README\.md|LICENSE|dist\/[\w-]+\.(?:mjs|cjs|d\.ts|d\.cts)|dist\/script\.js)$/.test(file),
   );
   assert.deepEqual(unexpected, []);
+  // The script-tag build, the file that rum.cronitor.io/script.js serves.
+  assert.ok(files.includes('dist/script.js'), 'dist/script.js');
   for (const required of ['package.json', 'README.md', 'LICENSE']) assert.ok(files.includes(required), required);
 
   // Every declaration exists for both module systems.
@@ -135,7 +139,7 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
 test('every path that package.json points to is in the tarball', () => {
   const files = new Set(packed.files.map((file) => `./${file.path}`));
   const targets = [PKG.main, PKG.module, PKG.types];
-  assert.deepEqual(Object.keys(PKG.exports), ['.', './react', './nextjs', './nextjs/server', './debug-ids', './package.json']);
+  assert.deepEqual(Object.keys(PKG.exports), ['.', './rum', './react', './nextjs', './nextjs/rum', './nextjs/server', './debug-ids', './package.json']);
   // Tools read the manifest of a package: a bundler for `sideEffects`, a script for the version.
   assert.equal(PKG.exports['./package.json'], './package.json');
   for (const [subpath, conditions] of Object.entries(PKG.exports)) {
@@ -319,7 +323,7 @@ function declarationsUsed(listing) {
     .map((line) => path.basename(line.trim()));
 }
 
-const ENTRY_DECLARATIONS = ['index', 'react', 'nextjs', 'nextjs-server', 'debug-ids'];
+const ENTRY_DECLARATIONS = ['index', 'rum', 'react', 'nextjs', 'nextjs-rum', 'nextjs-server', 'debug-ids'];
 
 test('a strict TypeScript ES module consumer typechecks under moduleResolution node16', () => {
   const used = declarationsUsed(typecheck('ts-node16-esm', { module: 'node16', moduleResolution: 'node16' }, consumerSources('.mts')));

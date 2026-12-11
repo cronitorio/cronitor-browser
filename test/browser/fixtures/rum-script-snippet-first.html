@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>cronitor-browser RUM script-tag test page (snippet-first)</title>
+    <!-- The snippet that customer sites have. Only the key and the ingestion host differ. -->
+    <script async src="/dist/script.js"></script>
+    <script>
+      window.cronitor = window.cronitor || function() { (window.cronitor.q = window.cronitor.q || []).push(arguments); };
+      cronitor('config', {
+        clientKey: 'cccccccccccccccccccccccccccccccc',
+        includeURLQueryParams: ['tab'],
+        ingestionHost: new URLSearchParams(location.search).get('sink'),
+        debug: true,
+      });
+      cronitor('track', 'QueuedBeforeLoad');
+    </script>
+  </head>
+  <body>
+    <main id="main">RUM script tag</main>
+  </body>
+</html>
