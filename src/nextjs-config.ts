@@ -13,8 +13,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const APP_KEY_RE = /^app_[0-9a-f]{16}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
-const SOURCE_MAP_URL_RE = /\/\/[#@][ \t]*sourceMappingURL=([^\r\n]+)/;
-const TRAILING_SOURCE_MAP_URL_RE = /^[ \t]*\/\/[#@][ \t]*sourceMappingURL=([^\s]+)[ \t]*$/;
+const TRAILING_SOURCE_MAP_URL_RE = /^[ \t]*\/\/[#@][ \t]*sourceMappingURL=([^\s`]+)[ \t]*$/;
 const MAX_RELEASE_LEN = 255;
 const MAX_NAME_LEN = 512;
 
@@ -215,13 +214,15 @@ function detectNextVersion(cwd: string): ParsedVersion | null {
   const fromArgv = detectNextVersionFromArgv();
   if (fromArgv) return fromArgv;
 
+  const fromCwd = detectNextVersionFromDir(cwd);
+  if (fromCwd) return fromCwd;
+
   const moduleFile = getModuleFilePath();
   if (moduleFile) {
-    const fromModule = detectNextVersionFromDir(path.dirname(moduleFile));
-    if (fromModule) return fromModule;
+    return detectNextVersionFromDir(path.dirname(moduleFile));
   }
 
-  return detectNextVersionFromDir(cwd);
+  return null;
 }
 
 function supportsRunAfterProductionCompile(version: ParsedVersion | null): boolean {
@@ -236,6 +237,15 @@ function isInsideDir(child: string, parent: string): boolean {
 
 function toPosixPath(p: string): string {
   return p.split(path.sep).join('/');
+}
+
+function pathExistsLstat(filePath: string): boolean {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function safeRealpath(filePath: string, realRoot: string): string | null {
@@ -283,31 +293,52 @@ function walkStaticFiles(dir: string, realRoot: string, jsFiles: string[], mapFi
   }
 }
 
-function resolveSafeMapPath(jsFile: string, realRoot: string): string | null {
-  let jsContent: string;
-  try {
-    jsContent = fs.readFileSync(jsFile, 'utf8');
-  } catch {
-    return null;
+type ResolveMapResult =
+  | { status: 'found'; mapPath: string }
+  | { status: 'none' }
+  | { status: 'skipped'; reason: string };
+
+function extractTrailingSourceMappingUrl(jsContent: string): string | null {
+  const lines = jsContent.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const match = TRAILING_SOURCE_MAP_URL_RE.exec(lines[i]);
+    if (match) return match[1];
+    if (trimmed.startsWith('//')) continue;
+    break;
   }
-  const smMatch = SOURCE_MAP_URL_RE.exec(jsContent);
-  if (smMatch) {
-    const rawTarget = smMatch[1].trim();
-    if (rawTarget && !rawTarget.startsWith('data:') && !/^https?:\/\//.test(rawTarget)) {
-      let decoded = rawTarget;
-      try {
-        decoded = decodeURIComponent(rawTarget);
-      } catch {
-        // Keep raw target if malformed URI encoding.
-      }
-      const fromComment = path.resolve(path.dirname(jsFile), decoded);
-      if (safeRealpath(fromComment, realRoot)) {
-        return fromComment;
-      }
+  return null;
+}
+
+function resolveSafeMapPath(jsFile: string, resolvedRoot: string, realRoot: string): ResolveMapResult {
+  const jsContent = fs.readFileSync(jsFile, 'utf8');
+  const rawTarget = extractTrailingSourceMappingUrl(jsContent);
+  if (rawTarget !== null) {
+    if (rawTarget.startsWith('data:') || /^https?:\/\//i.test(rawTarget)) {
+      return { status: 'skipped', reason: 'sourceMappingURL does not reference a local source map file.' };
     }
+    let decoded = rawTarget;
+    try {
+      decoded = decodeURIComponent(rawTarget);
+    } catch {
+      // Keep raw target if malformed URI encoding.
+    }
+    const fromComment = path.resolve(path.dirname(jsFile), decoded);
+    if (safeRealpath(fromComment, realRoot)) {
+      return { status: 'found', mapPath: fromComment };
+    }
+    if (pathExistsLstat(fromComment) || !isInsideDir(fromComment, resolvedRoot)) {
+      return { status: 'skipped', reason: 'sourceMappingURL target is outside the static directory or is a symlink.' };
+    }
+    const sibling = `${jsFile}.map`;
+    if (safeRealpath(sibling, realRoot)) {
+      return { status: 'found', mapPath: sibling };
+    }
+    return { status: 'skipped', reason: 'sourceMappingURL target could not be resolved.' };
   }
   const sibling = `${jsFile}.map`;
-  return safeRealpath(sibling, realRoot) ? sibling : null;
+  return safeRealpath(sibling, realRoot) ? { status: 'found', mapPath: sibling } : { status: 'none' };
 }
 
 function normalizeAssetPath(url: string): string {
@@ -353,8 +384,7 @@ function stripSourceMappingUrl(jsContent: string): string {
     if (TRAILING_SOURCE_MAP_URL_RE.test(lines[i])) {
       lines.splice(i, 1);
       changed = true;
-      i--;
-      continue;
+      break;
     }
     if (trimmed.startsWith('//')) {
       i--;
@@ -442,6 +472,32 @@ function validateFlatSourceMapLimits(flatMap: FlatSourceMap): string | null {
   return null;
 }
 
+function extractAssetPrefixPath(assetPrefix: string): string {
+  const trimmed = assetPrefix.trim();
+  if (!trimmed) return '';
+  let pathname: string;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    try {
+      pathname = new URL(trimmed).pathname;
+    } catch {
+      const schemeEnd = trimmed.indexOf('://');
+      const slash = trimmed.indexOf('/', schemeEnd + 3);
+      pathname = slash === -1 ? '' : trimmed.slice(slash);
+    }
+  } else if (trimmed.startsWith('//')) {
+    try {
+      pathname = new URL(`https:${trimmed}`).pathname;
+    } catch {
+      const slash = trimmed.indexOf('/', 2);
+      pathname = slash === -1 ? '' : trimmed.slice(slash);
+    }
+  } else {
+    pathname = trimmed;
+  }
+  pathname = pathname.split('?', 1)[0].split('#', 1)[0];
+  return pathname.replace(/^\/+|\/+$/g, '');
+}
+
 function buildNamePrefix(
   basePath: string | undefined,
   assetPrefix: string | undefined,
@@ -451,7 +507,8 @@ function buildNamePrefix(
     return urlPrefix.replace(/\/+$/, '');
   }
   if (typeof assetPrefix === 'string' && assetPrefix.trim() !== '') {
-    return '~/_next/static';
+    const cleanAssetPath = extractAssetPrefixPath(assetPrefix);
+    return cleanAssetPath ? `~/${cleanAssetPath}/_next/static` : '~/_next/static';
   }
   const cleanBase = typeof basePath === 'string' ? basePath.replace(/^\/+|\/+$/g, '') : '';
   return cleanBase ? `~/${cleanBase}/_next/static` : '~/_next/static';
@@ -461,18 +518,26 @@ function formatArtifactName(prefix: string, relPosix: string): string {
   return prefix ? `${prefix}/${relPosix}` : relPosix;
 }
 
-function sanitizeText(text: string, apiKey: string | undefined): string {
+function redactSecret(text: string, secret: string): string {
+  let out = text.split(secret).join('[REDACTED]');
+  const basicEncoded = Buffer.from(`${secret}:`).toString('base64');
+  if (basicEncoded) {
+    out = out.split(basicEncoded).join('[REDACTED]');
+  }
+  const rawEncoded = Buffer.from(secret).toString('base64');
+  if (rawEncoded) {
+    out = out.split(rawEncoded).join('[REDACTED]');
+  }
+  return out;
+}
+
+function sanitizeText(text: string, secrets: readonly (string | undefined)[]): string {
   let out = text;
-  if (apiKey) {
-    out = out.split(apiKey).join('[REDACTED]');
-    const basicEncoded = Buffer.from(`${apiKey}:`).toString('base64');
-    if (basicEncoded) {
-      out = out.split(basicEncoded).join('[REDACTED]');
-    }
-    const rawEncoded = Buffer.from(apiKey).toString('base64');
-    if (rawEncoded) {
-      out = out.split(rawEncoded).join('[REDACTED]');
-    }
+  const seen = new Set<string>();
+  for (const secret of secrets) {
+    if (!secret || seen.has(secret)) continue;
+    seen.add(secret);
+    out = redactSecret(out, secret);
   }
   out = out.replace(/Basic\s+[A-Za-z0-9+/=]+/gi, 'Basic [REDACTED]');
   out = out.replace(/(https?:\/\/)[^/@\s]+@/gi, '$1[REDACTED]@');
@@ -540,7 +605,7 @@ async function uploadBatch(
   batch: UploadItem[],
   endpoint: string,
   authHeader: string,
-  apiKey: string,
+  apiKeySecrets: readonly string[],
   release: string | undefined,
   timeoutMs: number,
 ): Promise<void> {
@@ -601,7 +666,7 @@ async function uploadBatch(
         // Ignore non-timeout body read errors so the HTTP status error is reported.
       }
 
-      const detail = text ? `: ${sanitizeText(text, apiKey).slice(0, 300)}` : '';
+      const detail = text ? `: ${sanitizeText(text, apiKeySecrets).slice(0, 300)}` : '';
       lastError = new Error(`source map upload returned HTTP ${response.status}${detail}`);
       if (!isRetryableStatus(response.status)) {
         nonRetryable = true;
@@ -613,7 +678,7 @@ async function uploadBatch(
       }
       const rawMsg = err instanceof Error ? err.message : String(err);
       const isTimeout = timedOut || (err instanceof Error && err.name === 'AbortError');
-      const msg = isTimeout ? `request timed out after ${timeoutMs}ms` : sanitizeText(rawMsg, apiKey);
+      const msg = isTimeout ? `request timed out after ${timeoutMs}ms` : sanitizeText(rawMsg, apiKeySecrets);
       lastError = new Error(`source map upload failed: ${msg}`);
     } finally {
       clearTimeout(timer);
@@ -687,16 +752,24 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
   const dryRun = options.dryRun === true;
   const shouldUpload = options.uploadSourceMaps !== false;
   const deleteAfter = options.deleteSourceMapsAfterUpload ?? weEnabledSourceMaps;
-  const apiKey = options.apiKey ?? process.env.CRONITOR_API_KEY;
+  const rawApiKey = options.apiKey ?? process.env.CRONITOR_API_KEY;
+  const trimmedApiKey = rawApiKey?.trim() || undefined;
+  const apiKeySecrets: string[] = [];
+  if (trimmedApiKey) {
+    if (rawApiKey && rawApiKey !== trimmedApiKey) {
+      apiKeySecrets.push(rawApiKey);
+    }
+    apiKeySecrets.push(trimmedApiKey);
+  }
 
   const info = (msg: string) => {
-    if (!silent) console.log(`${LOG_PREFIX} ${sanitizeText(msg, apiKey)}`);
+    if (!silent) console.log(`${LOG_PREFIX} ${sanitizeText(msg, apiKeySecrets)}`);
   };
   const warn = (msg: string) => {
-    console.warn(`${LOG_PREFIX} ${sanitizeText(msg, apiKey)}`);
+    console.warn(`${LOG_PREFIX} ${sanitizeText(msg, apiKeySecrets)}`);
   };
   const handleError = (msg: string): void => {
-    const safe = sanitizeText(msg, apiKey);
+    const safe = sanitizeText(msg, apiKeySecrets);
     if (failOnError) {
       throw new Error(`${LOG_PREFIX} ${safe}`);
     }
@@ -711,104 +784,114 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
   const allMapFiles: string[] = [];
   walkStaticFiles(resolvedStaticDir, realStaticDir, allJsFiles, allMapFiles);
 
-  const safeJsFiles: string[] = [];
-  for (const jsFile of allJsFiles) {
-    if (resolveSafeMapPath(jsFile, realStaticDir)) {
-      safeJsFiles.push(jsFile);
-    }
-  }
-
-  const injected = safeJsFiles.length > 0 ? injectDebugIds({ files: safeJsFiles }) : [];
-  const injectedFiles = new Set(injected.map((item) => path.resolve(item.file)));
-  let skippedCount = 0;
-  for (const jsFile of safeJsFiles) {
-    if (!injectedFiles.has(path.resolve(jsFile))) {
-      skippedCount++;
-    }
-  }
-
-  const prefix = buildNamePrefix(basePath, assetPrefix, options.urlPrefix);
-  const uploadItems: UploadItem[] = [];
-
-  for (const item of injected) {
-    if (!safeRealpath(item.file, realStaticDir) || !safeRealpath(item.mapFile, realStaticDir)) {
-      continue;
-    }
-
-    let rawMap: Record<string, unknown>;
-    try {
-      rawMap = JSON.parse(fs.readFileSync(item.mapFile, 'utf8')) as Record<string, unknown>;
-    } catch {
-      warn(`skipping ${path.basename(item.mapFile)}: source map is not valid JSON.`);
-      skippedCount++;
-      continue;
-    }
-
-    const rawDebugId =
-      typeof rawMap.debugId === 'string' && rawMap.debugId
-        ? rawMap.debugId
-        : typeof rawMap.debug_id === 'string'
-          ? rawMap.debug_id
-          : '';
-    if (!UUID_RE.test(rawDebugId)) {
-      warn(`skipping ${path.basename(item.mapFile)}: missing a valid debugId.`);
-      skippedCount++;
-      continue;
-    }
-    const debugId = rawDebugId.toLowerCase();
-
-    const flattened = flattenSourceMap(rawMap);
-    if (!flattened.ok) {
-      warn(`skipping ${path.basename(item.mapFile)}: ${flattened.reason}`);
-      skippedCount++;
-      continue;
-    }
-
-    const flatMap = flattened.map;
-    const limitError = validateFlatSourceMapLimits(flatMap);
-    if (limitError) {
-      warn(`skipping ${path.basename(item.mapFile)}: ${limitError}`);
-      skippedCount++;
-      continue;
-    }
-
-    const mapBytes = flattened.flattened
-      ? Buffer.from(JSON.stringify(flatMap), 'utf8')
-      : fs.readFileSync(item.mapFile);
-
-    if (mapBytes.byteLength > MAX_UNCOMPRESSED_BYTES) {
-      warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_UNCOMPRESSED_BYTES} byte uncompressed limit.`);
-      skippedCount++;
-      continue;
-    }
-    if (zlib.gzipSync(mapBytes, { level: 6 }).byteLength > MAX_COMPRESSED_BYTES) {
-      warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_COMPRESSED_BYTES} byte compressed limit.`);
-      skippedCount++;
-      continue;
-    }
-
-    const relJs = toPosixPath(path.relative(resolvedStaticDir, item.file));
-    const mapName = `${formatArtifactName(prefix, relJs)}.map`;
-    if (mapName.length > MAX_NAME_LEN) {
-      warn(`skipping ${path.basename(item.mapFile)}: artifact name exceeds ${MAX_NAME_LEN} characters.`);
-      skippedCount++;
-      continue;
-    }
-    const normMapName = stripMapExt(normalizeAssetPath(mapName));
-
-    uploadItems.push({
-      jsFile: item.file,
-      mapFile: item.mapFile,
-      mapName,
-      normMapName,
-      debugId,
-      mapBytes,
-    });
-  }
-
   const uploadedItems: UploadItem[] = [];
 
   try {
+    const safeJsFiles: string[] = [];
+    const safeMapFiles = new Map<string, string>();
+    let skippedCount = 0;
+
+    for (const jsFile of allJsFiles) {
+      const resolved = resolveSafeMapPath(jsFile, resolvedStaticDir, realStaticDir);
+      if (resolved.status === 'found') {
+        safeJsFiles.push(jsFile);
+        safeMapFiles.set(path.resolve(jsFile), resolved.mapPath);
+      } else if (resolved.status === 'skipped') {
+        warn(`skipping ${path.basename(jsFile)}: ${resolved.reason}`);
+        skippedCount++;
+      }
+    }
+
+    const injected =
+      safeJsFiles.length > 0
+        ? injectDebugIds({ files: safeJsFiles, mapFiles: safeMapFiles, rootDir: realStaticDir })
+        : [];
+    const injectedFiles = new Set(injected.map((item) => path.resolve(item.file)));
+    for (const jsFile of safeJsFiles) {
+      if (!injectedFiles.has(path.resolve(jsFile))) {
+        skippedCount++;
+      }
+    }
+
+    const prefix = buildNamePrefix(basePath, assetPrefix, options.urlPrefix);
+    const uploadItems: UploadItem[] = [];
+
+    for (const item of injected) {
+      if (!safeRealpath(item.file, realStaticDir) || !safeRealpath(item.mapFile, realStaticDir)) {
+        continue;
+      }
+
+      let rawMap: Record<string, unknown>;
+      try {
+        rawMap = JSON.parse(fs.readFileSync(item.mapFile, 'utf8')) as Record<string, unknown>;
+      } catch {
+        warn(`skipping ${path.basename(item.mapFile)}: source map is not valid JSON.`);
+        skippedCount++;
+        continue;
+      }
+
+      const rawDebugId =
+        typeof rawMap.debugId === 'string' && rawMap.debugId
+          ? rawMap.debugId
+          : typeof rawMap.debug_id === 'string'
+            ? rawMap.debug_id
+            : '';
+      if (!UUID_RE.test(rawDebugId)) {
+        warn(`skipping ${path.basename(item.mapFile)}: missing a valid debugId.`);
+        skippedCount++;
+        continue;
+      }
+      const debugId = rawDebugId.toLowerCase();
+
+      const flattened = flattenSourceMap(rawMap);
+      if (!flattened.ok) {
+        warn(`skipping ${path.basename(item.mapFile)}: ${flattened.reason}`);
+        skippedCount++;
+        continue;
+      }
+
+      const flatMap = flattened.map;
+      const limitError = validateFlatSourceMapLimits(flatMap);
+      if (limitError) {
+        warn(`skipping ${path.basename(item.mapFile)}: ${limitError}`);
+        skippedCount++;
+        continue;
+      }
+
+      const mapBytes = flattened.flattened
+        ? Buffer.from(JSON.stringify(flatMap), 'utf8')
+        : fs.readFileSync(item.mapFile);
+
+      if (mapBytes.byteLength > MAX_UNCOMPRESSED_BYTES) {
+        warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_UNCOMPRESSED_BYTES} byte uncompressed limit.`);
+        skippedCount++;
+        continue;
+      }
+      if (zlib.gzipSync(mapBytes, { level: 6 }).byteLength > MAX_COMPRESSED_BYTES) {
+        warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_COMPRESSED_BYTES} byte compressed limit.`);
+        skippedCount++;
+        continue;
+      }
+
+      const relJs = toPosixPath(path.relative(resolvedStaticDir, item.file));
+      const mapName = `${formatArtifactName(prefix, relJs)}.map`;
+      if (mapName.length > MAX_NAME_LEN) {
+        warn(`skipping ${path.basename(item.mapFile)}: artifact name exceeds ${MAX_NAME_LEN} characters.`);
+        skippedCount++;
+        continue;
+      }
+      const normMapName = stripMapExt(normalizeAssetPath(mapName));
+
+      uploadItems.push({
+        jsFile: item.file,
+        mapFile: item.mapFile,
+        mapName,
+        normMapName,
+        debugId,
+        mapBytes,
+      });
+    }
+
     if (!shouldUpload) {
       return;
     }
@@ -827,7 +910,6 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
     }
 
     const appKey = options.appKey?.trim();
-    const trimmedApiKey = apiKey?.trim();
     if (!trimmedApiKey || !appKey) {
       if (failOnError) {
         throw new Error(`${LOG_PREFIX} missing apiKey or appKey for source map upload.`);
@@ -864,7 +946,9 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
     const endpoint = `${baseUrl}/api/error-apps/${appKey}/sourcemaps`;
     const authHeader = `Basic ${Buffer.from(`${trimmedApiKey}:`).toString('base64')}`;
     const timeoutMs =
-      typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
+      typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : DEFAULT_TIMEOUT_MS;
 
     let uploadedBatches = 0;
     let failedCount = 0;
@@ -872,7 +956,7 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
 
     for (const batch of batches) {
       try {
-        await uploadBatch(batch, endpoint, authHeader, trimmedApiKey, release, timeoutMs);
+        await uploadBatch(batch, endpoint, authHeader, apiKeySecrets, release, timeoutMs);
         uploadedBatches++;
         uploadedItems.push(...batch);
       } catch (err) {

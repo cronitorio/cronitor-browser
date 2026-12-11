@@ -2,8 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { decodeVlq, encodeVlq, flattenSourceMap } from '../src/sourcemap-flatten';
 import { withCronitorConfig, type NextConfigObjectLike } from '../src/nextjs-config';
@@ -1063,10 +1065,345 @@ describe('withCronitorConfig', () => {
       );
       await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
       assert.deepEqual(uploadedNames, ['~/_next/static/chunks/app.js.map']);
+
+      // Host + path assetPrefix keeps the path and drops the host, still ignoring basePath.
+      uploadedNames.length = 0;
+      fs.writeFileSync(path.join(staticChunks, 'app.js'), 'console.log(1);\n//# sourceMappingURL=app.js.map\n');
+      fs.writeFileSync(
+        path.join(staticChunks, 'app.js.map'),
+        JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' }),
+      );
+      const wrappedPath = withCronitorConfig(
+        { basePath: '/docs', assetPrefix: 'https://cdn.example.com/app' },
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
+      );
+      await wrappedPath.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(uploadedNames, ['~/app/_next/static/chunks/app.js.map']);
+
+      // Relative path assetPrefix also keeps the path and ignores basePath.
+      uploadedNames.length = 0;
+      fs.writeFileSync(path.join(staticChunks, 'app.js'), 'console.log(1);\n//# sourceMappingURL=app.js.map\n');
+      fs.writeFileSync(
+        path.join(staticChunks, 'app.js.map'),
+        JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' }),
+      );
+      const wrappedRel = withCronitorConfig(
+        { basePath: '/docs', assetPrefix: '/app/' },
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
+      );
+      await wrappedRel.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(uploadedNames, ['~/app/_next/static/chunks/app.js.map']);
     } finally {
       await srv.close();
       process.chdir(origCwd);
       fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves trailing standalone sourceMappingURL past string literals and counts unresolved trailing comments as skipped', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const aJs = path.join(staticChunks, 'a.js');
+    const aMap = path.join(staticChunks, '0zzhash.js.map');
+    fs.writeFileSync(
+      aJs,
+      'var s="\\n//# sourceMappingURL="+u;console.log(s);\n//# sourceMappingURL=0zzhash.js.map\n',
+    );
+    fs.writeFileSync(aMap, JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' }));
+
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((req, body, res) => {
+      for (const p of parseMultipart(body, req.headers['content-type'] || '')) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+    });
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true, silent: true },
+      );
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(uploadedNames, ['~/_next/static/chunks/a.js.map']);
+      assert.match(fs.readFileSync(aJs, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+      assert.equal(fs.existsSync(aMap), false);
+
+      // A chunk with a trailing sourceMappingURL whose target is missing counts as skipped.
+      uploadedNames.length = 0;
+      warnings.length = 0;
+      fs.writeFileSync(path.join(staticChunks, 'orphan.js'), 'console.log(2);\n//# sourceMappingURL=missing.js.map\n');
+      await assert.rejects(
+        () => wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir }),
+        /1 source map skipped/,
+      );
+      assert.ok(warnings.some((w) => w.includes('skipping orphan.js')));
+    } finally {
+      console.warn = origWarn;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('strips only the single trailing sourceMappingURL comment and leaves multi-line template literals parseable', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const jsPath = path.join(staticChunks, 'tpl2.js');
+    const mapPath = path.join(staticChunks, 'tpl2.js.map');
+    const code = 'globalThis.out=`inline map footer:\n//# sourceMappingURL=data:application/json;base64,e30=`';
+    fs.writeFileSync(jsPath, `${code}\n//# sourceMappingURL=tpl2.js.map\n`);
+    fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['tpl2.ts'], names: [], mappings: 'AAAA' }));
+
+    const prevKey = process.env.CRONITOR_API_KEY;
+    delete process.env.CRONITOR_API_KEY;
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const wrapped = withCronitorConfig({}, {});
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      const after = fs.readFileSync(jsPath, 'utf8');
+      assert.ok(after.includes(code), 'multi-line template literal preserved intact');
+      assert.doesNotMatch(after, /(?:^|\n)\/\/# sourceMappingURL=tpl2\.js\.map/);
+      new vm.Script(after);
+    } finally {
+      console.warn = origWarn;
+      if (prevKey !== undefined) process.env.CRONITOR_API_KEY = prevKey;
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('never writes outside <distDir>/static and does not fall back to sibling map when sourceMappingURL escapes static', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const distDir = path.join(appDir, '.next');
+    const staticChunks = path.join(distDir, 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+
+    const outsideMap = path.join(distDir, 'outside.map');
+    const origOutside = JSON.stringify({ version: 3, sources: ['secret.ts'], names: [], mappings: 'AAAA' });
+    fs.writeFileSync(outsideMap, origOutside);
+
+    const aJs = path.join(staticChunks, 'a.js');
+    const siblingMap = path.join(staticChunks, 'a.js.map');
+    fs.writeFileSync(aJs, 'console.log(1);\n//# sourceMappingURL=../../outside.map\n');
+    fs.writeFileSync(siblingMap, JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' }));
+
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((req, body, res) => {
+      for (const p of parseMultipart(body, req.headers['content-type'] || '')) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+    });
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true, silent: true },
+      );
+      await assert.rejects(
+        () => wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir }),
+        /1 source map skipped/,
+      );
+      assert.equal(uploadedNames.length, 0, 'escaping chunk must not fall back to sibling map');
+      assert.equal(fs.readFileSync(outsideMap, 'utf8'), origOutside, 'outside file must stay byte-identical');
+      assert.equal(fs.existsSync(siblingMap), false, 'cleanup removes in-bounds wrapper-enabled map');
+      assert.ok(warnings.some((w) => w.includes('skipping a.js')));
+    } finally {
+      console.warn = origWarn;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('catches unexpected I/O errors during injection/map preparation, runs cleanup, and respects failOnError', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const jsPath = path.join(staticChunks, 'ro.js');
+    const mapPath = path.join(staticChunks, 'ro.js.map');
+    const otherMapPath = path.join(staticChunks, 'extra.js.map');
+    fs.writeFileSync(jsPath, 'console.log(1);\n//# sourceMappingURL=ro.js.map\n');
+    fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['ro.ts'], names: [], mappings: 'AAAA' }));
+    fs.writeFileSync(otherMapPath, JSON.stringify({ version: 3, sources: ['e.ts'], names: [], mappings: 'AAAA' }));
+    // Make JS read-only so injectDebugIds fails with EACCES when writing.
+    fs.chmodSync(jsPath, 0o444);
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, failOnError: false },
+      );
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.ok(warnings.length >= 1, 'unexpected I/O error is logged as warning when failOnError is false');
+      assert.equal(fs.existsSync(mapPath), false, 'cleanup still deletes map after injection error');
+      assert.equal(fs.existsSync(otherMapPath), false, 'cleanup still deletes other maps after injection error');
+    } finally {
+      fs.chmodSync(jsPath, 0o644);
+      console.warn = origWarn;
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts both raw and trimmed whitespace-padded apiKey and ignores non-finite timeoutMs', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const paddedKey = `  ${API_KEY}\n`;
+    const trimmedB64 = Buffer.from(`${API_KEY}:`).toString('base64');
+    let receivedAuth: string | undefined;
+    let statusToSend = 201;
+
+    const srv = await startMockServer((req, _body, res) => {
+      receivedAuth = req.headers.authorization;
+      if (statusToSend === 401) {
+        res.writeHead(401, { 'Content-Type': 'text/plain' });
+        res.end(`bad trimmed=${API_KEY} raw=${paddedKey} b64=${trimmedB64}`);
+        return;
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    fs.writeFileSync(path.join(staticChunks, 'a.js'), 'console.log(1);\n//# sourceMappingURL=a.js.map\n');
+    fs.writeFileSync(
+      path.join(staticChunks, 'a.js.map'),
+      JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' }),
+    );
+
+    try {
+      // Infinity timeoutMs falls back to default rather than aborting after 1ms.
+      const wrappedOk = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: paddedKey, apiUrl: srv.url, timeoutMs: Infinity, failOnError: true, silent: true },
+      );
+      await wrappedOk.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.equal(receivedAuth, `Basic ${trimmedB64}`);
+
+      // Error responses containing either raw or trimmed key forms are redacted.
+      statusToSend = 401;
+      fs.writeFileSync(path.join(staticChunks, 'b.js'), 'console.log(2);\n//# sourceMappingURL=b.js.map\n');
+      fs.writeFileSync(
+        path.join(staticChunks, 'b.js.map'),
+        JSON.stringify({ version: 3, sources: ['b.ts'], names: [], mappings: 'AAAA' }),
+      );
+      await assert.rejects(
+        () => wrappedOk.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir }),
+        (err: Error) => {
+          assert.equal(err.message.includes(API_KEY), false, 'trimmed API key must not leak');
+          assert.equal(err.message.includes(paddedKey), false, 'raw API key must not leak');
+          assert.equal(err.message.includes(trimmedB64), false, 'base64 trimmed API key must not leak');
+          return true;
+        },
+      );
+    } finally {
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers cwd Next.js version over hoisted Next.js beside the module, while still preferring argv[1]', async () => {
+    const origCwd = process.cwd();
+    const origArgv1 = process.argv[1];
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-hoisted-'));
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const req = createRequire(path.join(repoRoot, 'package.json'));
+    const esbuild = req('esbuild') as typeof import('esbuild');
+
+    try {
+      // Fake monorepo: hoisted next 14 beside cronitor-browser, project app in cwd has next 16.
+      const monoDir = path.join(tmp, 'mono');
+      const hoistedNextDir = path.join(monoDir, 'node_modules', 'next');
+      const hoistedModDir = path.join(monoDir, 'node_modules', 'cronitor-browser', 'dist');
+      const projectDir = path.join(monoDir, 'apps', 'web');
+      const projectNextDir = path.join(projectDir, 'node_modules', 'next');
+      const emptyDir = path.join(tmp, 'empty');
+
+      fs.mkdirSync(hoistedNextDir, { recursive: true });
+      fs.mkdirSync(hoistedModDir, { recursive: true });
+      fs.mkdirSync(projectNextDir, { recursive: true });
+      fs.mkdirSync(emptyDir, { recursive: true });
+
+      fs.writeFileSync(path.join(monoDir, 'package.json'), JSON.stringify({ name: 'mono', private: true }));
+      fs.writeFileSync(path.join(hoistedNextDir, 'package.json'), JSON.stringify({ name: 'next', version: '14.2.30' }));
+      fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'web', private: true }));
+      fs.writeFileSync(path.join(projectNextDir, 'package.json'), JSON.stringify({ name: 'next', version: '16.5.1' }));
+
+      const hoistedEntry = path.join(hoistedModDir, 'nextjs-config.mjs');
+      await esbuild.build({
+        entryPoints: [path.join(repoRoot, 'src', 'nextjs-config.ts')],
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        target: 'node20',
+        external: ['node:*'],
+        outfile: hoistedEntry,
+        logLevel: 'warning',
+      });
+
+      const hoistedMod = (await import(pathToFileURL(hoistedEntry).href)) as {
+        withCronitorConfig: typeof withCronitorConfig;
+      };
+
+      // Non-next argv[1] + cwd in Next 16 project -> project Next 16 wins over hoisted Next 14.
+      process.argv[1] = path.join(monoDir, 'tools', 'build.mjs');
+      process.chdir(projectDir);
+      const projectWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
+      assert.equal(typeof projectWrapped.compiler?.runAfterProductionCompile, 'function');
+      assert.equal(projectWrapped.webpack, undefined);
+
+      // Non-next argv[1] + empty cwd -> falls back to module's hoisted Next 14.
+      process.chdir(emptyDir);
+      const fallbackWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
+      assert.equal(typeof fallbackWrapped.webpack, 'function');
+      assert.equal(fallbackWrapped.compiler, undefined);
+
+      // Next 16 binary in argv[1] wins even when cwd has Next 14.
+      const fakeNext16BinDir = path.join(projectNextDir, 'dist', 'bin');
+      fs.mkdirSync(fakeNext16BinDir, { recursive: true });
+      const fakeNext16Bin = path.join(fakeNext16BinDir, 'next');
+      fs.writeFileSync(fakeNext16Bin, '#!/usr/bin/env node\n');
+      process.chdir(monoDir);
+      process.argv[1] = fakeNext16Bin;
+      const argvWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
+      assert.equal(typeof argvWrapped.compiler?.runAfterProductionCompile, 'function');
+      assert.equal(argvWrapped.webpack, undefined);
+    } finally {
+      process.argv[1] = origArgv1;
+      process.chdir(origCwd);
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 

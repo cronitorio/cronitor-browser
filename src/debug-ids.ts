@@ -7,6 +7,10 @@ export interface InjectDebugIdsOptions {
   dir?: string;
   /** Explicit list of JS file paths to process. */
   files?: string[];
+  /** Optional per-JS-file source map path overrides (keyed by JS file path). */
+  mapFiles?: ReadonlyMap<string, string> | Record<string, string>;
+  /** Optional root directory that JS and source map files must stay within (rejecting symlinks). */
+  rootDir?: string;
 }
 
 export interface InjectResult {
@@ -19,7 +23,7 @@ export interface InjectResult {
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
 // On a line of its own, as the injection writes it. The same text inside a string does not count.
 const EXISTING_DEBUG_ID_RE = /(?:^|\n)\/\/#[ \t]*debugId=([0-9a-fA-F-]{36})[ \t]*(?:\r?\n|$)/;
-const SOURCE_MAP_URL_RE = /\/\/#\s*sourceMappingURL=([^\r\n]+)/;
+const TRAILING_SOURCE_MAP_URL_RE = /^[ \t]*\/\/[#@][ \t]*sourceMappingURL=([^\s`]+)[ \t]*$/;
 const NON_ASI_CONTINUATION_RE = /^[.+\-*/%=!&|^?:,(\[`<>]/;
 
 /**
@@ -192,24 +196,76 @@ function shiftSourceMap(mapObj: Record<string, unknown>, insertLineIndex: number
   }
 }
 
-function walkJsFiles(dir: string, out: string[]): void {
+function isInsideDir(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function pathExistsLstat(filePath: string): boolean {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeRealpath(filePath: string, realRoot: string): string | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch {
+    return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) return null;
+  try {
+    const real = fs.realpathSync(filePath);
+    return isInsideDir(real, realRoot) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractTrailingSourceMappingUrl(jsContent: string): string | null {
+  const lines = jsContent.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const match = TRAILING_SOURCE_MAP_URL_RE.exec(lines[i]);
+    if (match) return match[1];
+    if (trimmed.startsWith('//')) continue;
+    break;
+  }
+  return null;
+}
+
+function walkJsFiles(dir: string, out: string[], realRoot: string | null): void {
   if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (realRoot && entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
+    if (realRoot) {
+      let real: string;
+      try {
+        real = fs.realpathSync(full);
+      } catch {
+        continue;
+      }
+      if (!isInsideDir(real, realRoot)) continue;
+    }
     if (entry.isDirectory()) {
       if (entry.name === 'node_modules') continue;
-      walkJsFiles(full, out);
+      walkJsFiles(full, out, realRoot);
     } else if (entry.isFile() && JS_EXT_RE.test(entry.name)) {
       out.push(full);
     }
   }
 }
 
-function resolveMapPath(filePath: string, jsContent: string): string | null {
-  const smMatch = SOURCE_MAP_URL_RE.exec(jsContent);
-  if (smMatch) {
-    const rawTarget = smMatch[1].trim();
-    if (rawTarget && !rawTarget.startsWith('data:') && !/^https?:\/\//.test(rawTarget)) {
+function resolveMapPath(filePath: string, jsContent: string, realRoot: string | null): string | null {
+  const rawTarget = extractTrailingSourceMappingUrl(jsContent);
+  if (rawTarget) {
+    if (!rawTarget.startsWith('data:') && !/^https?:\/\//i.test(rawTarget)) {
       let decoded = rawTarget;
       try {
         decoded = decodeURIComponent(rawTarget);
@@ -217,21 +273,49 @@ function resolveMapPath(filePath: string, jsContent: string): string | null {
         // use raw target if malformed URI encoding
       }
       const fromComment = path.resolve(path.dirname(filePath), decoded);
-      if (fs.existsSync(fromComment)) return fromComment;
+      if (realRoot) {
+        if (safeRealpath(fromComment, realRoot)) return fromComment;
+        if (pathExistsLstat(fromComment)) return null;
+      } else if (fs.existsSync(fromComment)) {
+        return fromComment;
+      }
     }
   }
   const sibling = `${filePath}.map`;
+  if (realRoot) {
+    return safeRealpath(sibling, realRoot) ? sibling : null;
+  }
   return fs.existsSync(sibling) ? sibling : null;
 }
 
 /** Injects one file. `skip` is told why when the file gets no debug ID. */
-function injectOneFile(filePath: string, skip: (reason: string) => null): InjectResult | null {
-  if (!fs.existsSync(filePath)) {
+function injectOneFile(
+  filePath: string,
+  prevalidatedMapPath: string | undefined,
+  realRoot: string | null,
+  skip: (reason: string) => null,
+): InjectResult | null {
+  if (!pathExistsLstat(filePath)) {
     return skip('the file does not exist');
+  }
+  if (realRoot && !safeRealpath(filePath, realRoot)) {
+    return skip('the file is outside the allowed directory');
   }
 
   const jsContent = fs.readFileSync(filePath, 'utf8');
-  const mapPath = resolveMapPath(filePath, jsContent);
+  let mapPath: string | null;
+  if (prevalidatedMapPath !== undefined) {
+    if (realRoot) {
+      if (!safeRealpath(prevalidatedMapPath, realRoot)) {
+        return skip('its source map is outside the allowed directory');
+      }
+      mapPath = prevalidatedMapPath;
+    } else {
+      mapPath = fs.existsSync(prevalidatedMapPath) ? prevalidatedMapPath : null;
+    }
+  } else {
+    mapPath = resolveMapPath(filePath, jsContent, realRoot);
+  }
   if (!mapPath) {
     return skip('no source map file next to it');
   }
@@ -308,10 +392,33 @@ function injectOneFile(filePath: string, skip: (reason: string) => null): Inject
 export function injectDebugIds(options: InjectDebugIdsOptions): InjectResult[] {
   const candidates: string[] = [];
   const warn = (text: string) => console.warn(`[cronitor-browser] injectDebugIds: ${text}`);
+
+  let realRoot: string | null = null;
+  if (options.rootDir) {
+    const resolvedRoot = path.resolve(options.rootDir);
+    try {
+      realRoot = fs.realpathSync(resolvedRoot);
+    } catch {
+      warn(`the root directory ${resolvedRoot} does not exist.`);
+      return [];
+    }
+  }
+
+  const mapOverrides = new Map<string, string>();
+  if (options.mapFiles) {
+    const entries =
+      options.mapFiles instanceof Map
+        ? options.mapFiles.entries()
+        : Object.entries(options.mapFiles);
+    for (const [jsPath, mapPath] of entries) {
+      mapOverrides.set(path.resolve(jsPath), path.resolve(mapPath));
+    }
+  }
+
   if (options.dir) {
     const dir = path.resolve(options.dir);
     if (!fs.existsSync(dir)) warn(`the directory ${dir} does not exist.`);
-    walkJsFiles(dir, candidates);
+    walkJsFiles(dir, candidates, realRoot);
   }
   if (options.files) {
     for (const f of options.files) {
@@ -327,7 +434,7 @@ export function injectDebugIds(options: InjectDebugIdsOptions): InjectResult[] {
   for (const file of candidates) {
     if (seen.has(file)) continue;
     seen.add(file);
-    const res = injectOneFile(file, (reason) => {
+    const res = injectOneFile(file, mapOverrides.get(file), realRoot, (reason) => {
       skipped.set(reason, [...(skipped.get(reason) || []), file]);
       return null;
     });

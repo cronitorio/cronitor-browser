@@ -231,7 +231,7 @@ Unhandled promise rejections are not reported. Next.js logs them and goes on (ma
 
 ### Source maps in Next.js (`withCronitorConfig`)
 
-`withCronitorConfig(nextConfig, options)` wraps your Next.js configuration so that `next build` injects TC39 debug IDs into client bundles under `<distDir>/static` and uploads the JS and `.map` pairs to Cronitor. During `next dev` it does nothing beyond returning your configuration.
+`withCronitorConfig(nextConfig, options)` wraps your Next.js configuration so that `next build` injects TC39 debug IDs into client bundles under `<distDir>/static` and uploads the source maps to Cronitor. During `next dev` it does nothing beyond returning your configuration.
 
 `next.config.mjs`:
 
