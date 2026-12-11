@@ -89,6 +89,14 @@ export async function openRum(suite, t, { path = '/rum.html', referer } = {}) {
   return {
     ...ctx,
     rum,
+    /**
+     * Makes the page look like a visitor's browser (`navigator.webdriver` false), so a test
+     * can run with debug mode off. Debug mode turns off the collection rules under test.
+     */
+    asVisitor: () =>
+      ctx.page.evaluate(() => {
+        Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true });
+      }),
     load: (options = {}) =>
       ctx.page.evaluate(
         ([clientKey, ingestionHost, extra]) => {

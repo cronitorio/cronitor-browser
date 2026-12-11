@@ -42,6 +42,10 @@ export interface CronitorRUMConfig {
   debug?: boolean;
   /** When false, no event is sent. Default: true. */
   enabled?: boolean;
+  /** Sends nothing from localhost and loopback addresses. Default: false. */
+  filterLocalhost?: boolean;
+  /** Sends nothing when the browser says Do Not Track. Default: false. */
+  honorDNT?: boolean;
   /** The host of the ingest API. Default: `https://rum.cronitor.io`. */
   ingestionHost?: string;
   /**
@@ -59,6 +63,9 @@ export interface CronitorRUMConfig {
   includeURLQueryParams?: string[];
 }
 
+const DISABLE_FLAG = 'cronitor_rum_disable';
+const ENABLE_FLAG = 'cronitor_rum_enable';
+const LOCALHOST = /^localhost$|^127(?:\.[0-9]+){0,2}\.[0-9]+$|^(?:0*:)*?:?0*1$/;
 const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_\-.]{0,63}$/;
 
 let current: CronitorRUMConfig = defaults();
@@ -82,7 +89,36 @@ function log(message: string, extra?: unknown, critical?: boolean): void {
  */
 export function load(clientKey: string, conf: CronitorRUMConfig = {}): void {
   if (typeof window === 'undefined') return;
+  applyDeviceToggle();
   config({ clientKey, ...conf });
+}
+
+/**
+ * A visitor turns RUM off on a device with `?cronitor_rum_disable` on any page of the site,
+ * and on again with `?cronitor_rum_enable`. The choice is kept in localStorage.
+ */
+function applyDeviceToggle(): void {
+  const search = window.location.search;
+  try {
+    if (search.indexOf(ENABLE_FLAG) > -1) {
+      window.localStorage.removeItem(DISABLE_FLAG);
+      log('Cronitor RUM has been enabled on this device.', undefined, true);
+    }
+    if (search.indexOf(DISABLE_FLAG) > -1) {
+      window.localStorage.setItem(DISABLE_FLAG, 'true');
+      log('Cronitor RUM has been disabled on this device.', undefined, true);
+    }
+  } catch {
+    log("Can't change Cronitor RUM on this device. Local storage is not available.", undefined, true);
+  }
+}
+
+function disabledOnDevice(): boolean {
+  try {
+    return Boolean(window.localStorage.getItem(DISABLE_FLAG));
+  } catch {
+    return false;
+  }
 }
 
 /** Changes the configuration. The first call that sets `clientKey` sends the first Pageview. */
@@ -132,10 +168,16 @@ function shouldCollect(event: CronitorRUMEvent): boolean {
     log('Invalid event name.', undefined, true);
     return false;
   }
-  if (!current.enabled) return false;
-  if (!current.debug && navigator.webdriver) {
-    log('Skipping event collection, navigation is automated', undefined, true);
+  if (!current.enabled || disabledOnDevice()) {
+    log('Skipping event collection, Cronitor RUM is disabled.');
     return false;
+  }
+  if (!current.debug) {
+    const skip = skipReason();
+    if (skip) {
+      log(`Skipping event collection, ${skip}`, undefined, true);
+      return false;
+    }
   }
   // An SSR framework can report the same page twice when it refreshes on the client.
   if (event.event_name === 'Pageview') {
@@ -147,6 +189,16 @@ function shouldCollect(event: CronitorRUMEvent): boolean {
     }
   }
   return true;
+}
+
+/** Why a visitor's event is not collected. These rules do not apply in debug mode. */
+function skipReason(): string | undefined {
+  if (current.honorDNT && navigator.doNotTrack === '1') return "honoring 'Do Not Track'";
+  if (current.filterLocalhost && LOCALHOST.test(window.location.hostname)) return 'localhost filter enabled';
+  if (window.location.protocol === 'file:') return "can't track from file URLs";
+  if ((document.visibilityState as string) === 'prerender') return 'document is pre-rendering';
+  if (navigator.webdriver) return 'navigation is automated';
+  return undefined;
 }
 
 /** One Pageview for each `pushState` and `popstate`. The function it replaces is called first. */
