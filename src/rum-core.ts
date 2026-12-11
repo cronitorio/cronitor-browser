@@ -1,6 +1,6 @@
 // The code behind `cronitor-browser/rum` and the script-tag build (`rum-script.ts`).
 //
-// Real user monitoring: pageviews (and, in later steps, Web Vitals and custom events) for a
+// Real user monitoring: pageviews Web Vitals and custom events for a
 // Cronitor Site. This entry point is separate from the error SDK and must not import it:
 // a site that only wants analytics does not download the error code.
 //
@@ -171,16 +171,31 @@ export function captureError(_event?: unknown, _dimensions?: unknown): void {
   log('captureError() does nothing: RUM does not report errors. Use cronitor-browser for error tracking.');
 }
 
-/** Sends one event after the document has loaded. */
+/**
+ * Sends one event now. A page that is going away runs no timer, and a single-page app can
+ * change the URL in the same task, so nothing is deferred. The exception is a Pageview before
+ * `load`: it waits for the navigation timings, and leaves at `pagehide` if the visitor goes
+ * away first.
+ */
 export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> = {}): void {
   if (typeof window === 'undefined') return;
   if (eventName === 'Error') {
     log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.', undefined, true);
     return;
   }
-  const run = () => setTimeout(() => collect(eventName, dimensions), 0);
-  if (document.readyState === 'complete') run();
-  else window.addEventListener('load', run, { once: true });
+  if (eventName !== 'Pageview' || document.readyState === 'complete') {
+    collect(eventName, dimensions);
+    return;
+  }
+  let sent = false;
+  const run = () => {
+    if (sent) return;
+    sent = true;
+    collect(eventName, dimensions);
+  };
+  // After the load event, so that its start time is in the navigation timings.
+  window.addEventListener('load', () => setTimeout(run, 0), { once: true });
+  window.addEventListener('pagehide', run, { once: true });
 }
 
 function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void {
