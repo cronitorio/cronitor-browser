@@ -13,6 +13,10 @@
 
 - RUM does not report errors. `captureError()`, `cronitor('captureError')` and `autoTrackErrors` do nothing. Error tracking is the task of `init()` in `cronitor-browser`, so one error is never reported twice.
 - Web Vitals come from `PerformanceObserver` with no dependency. FID is not sent.
+- Events are sent in the task that reports them, so a `WebVital` at `pagehide` is not lost and keeps the URL of its page. Only a Pageview before `load` waits for the navigation timings.
+- A prerendered page (Speculation Rules) sends its events when the visitor opens it.
+- An option that is `undefined` keeps its default.
+- A second `script.js` tag on a page does nothing.
 
 ## 0.1.0
 

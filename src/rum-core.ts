@@ -111,6 +111,10 @@ export function log(message: string, extra?: unknown, critical?: boolean): void 
   else console.log(`[Cronitor RUM] ${message}`);
 }
 
+function prerendering(): boolean {
+  return (document as Document & { prerendering?: boolean }).prerendering === true;
+}
+
 function hasDebugFlag(): boolean {
   return typeof window !== 'undefined' && window.location.search.indexOf(DEBUG_FLAG) > -1;
 }
@@ -172,7 +176,9 @@ export function config(params: CronitorRUMConfig): void {
   }
   if (current.clientKey && current.autoTrackCoreWebVitals !== false && !watchingVitals) {
     watchingVitals = true;
-    watchWebVitals((name, value) => track('WebVital', { [`web_vital_${name}`]: value }));
+    const watch = () => watchWebVitals((name, value) => track('WebVital', { [`web_vital_${name}`]: value }));
+    if (prerendering()) document.addEventListener('prerenderingchange', watch, { once: true });
+    else watch();
   }
 }
 
@@ -194,6 +200,11 @@ export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> =
   if (typeof window === 'undefined') return;
   if (eventName === 'Error') {
     log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.');
+    return;
+  }
+  // A page that Speculation Rules prerender is not a visit until the visitor opens it.
+  if (prerendering()) {
+    document.addEventListener('prerenderingchange', () => track(eventName, dimensions), { once: true });
     return;
   }
   if (eventName !== 'Pageview' || document.readyState === 'complete') {
@@ -228,7 +239,11 @@ function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void
     ...dimensions,
   };
   const result = applyBeforeSend(event);
-  if (result && shouldCollect(result)) send(result);
+  if (result && shouldCollect(result)) {
+    // The navigation timings go with the first Pageview that leaves.
+    if (eventName === 'Pageview') initialPageLoadSent = true;
+    send(result);
+  }
 }
 
 function applyBeforeSend(event: CronitorRUMEvent): CronitorRUMEvent | undefined {
@@ -292,6 +307,11 @@ function skipReason(): string | undefined {
   return undefined;
 }
 
+/** `config({ trackMode })` after the start can stop and restart these Pageviews. */
+function onHistoryChange(): void {
+  if (current.trackMode === 'history') track('Pageview');
+}
+
 /** One Pageview for each `pushState` and `popstate`. The function it replaces is called first. */
 function patchHistory(): void {
   if (historyPatched || !window.history.pushState) return;
@@ -299,9 +319,9 @@ function patchHistory(): void {
   const original = window.history.pushState;
   window.history.pushState = function (this: History, ...args: Parameters<History['pushState']>) {
     original.apply(this, args);
-    track('Pageview');
+    onHistoryChange();
   };
-  window.addEventListener('popstate', () => track('Pageview'));
+  window.addEventListener('popstate', onHistoryChange);
 }
 
 function send(event: CronitorRUMEvent): void {
@@ -386,7 +406,6 @@ function wholeNumber(value: number | undefined): number | undefined {
 /** Navigation timings, for the first Pageview of the document only. */
 function pageLoadTimings(eventName: string): Partial<CronitorRUMEvent> {
   if (eventName !== 'Pageview' || initialPageLoadSent) return {};
-  initialPageLoadSent = true;
   try {
     const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
     if (!entry) return {};

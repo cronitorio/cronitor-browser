@@ -397,7 +397,8 @@ The hook follows the History API (`pushState` and back/forward). It needs no `Su
 - The URL is sent without its query and fragment unless you name parameters in `includeURLQueryParams` or set `includeURLFragment`. UTM parameters (`utm_*`, `ref`, `source`) are sent.
 - The referrer is sent without its query, and only when it is on another host.
 - No cookies are set. A visitor can turn RUM off on a device with `?cronitor_rum_disable` on any page of the site, and on again with `?cronitor_rum_enable`; this choice is kept in `localStorage`.
-- Nothing is sent from automated browsers (`navigator.webdriver`), `file:` pages or pre-rendered documents.
+- Nothing is sent from automated browsers (`navigator.webdriver`) or `file:` pages. A page that the browser prerenders (Speculation Rules) sends its events only when the visitor opens it.
+- RUM writes nothing to the console of a visitor unless `debug` is on or the URL has `?cronitor_rum_debug`.
 
 ### RUM and errors
 

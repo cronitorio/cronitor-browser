@@ -31,6 +31,15 @@ function onHidden(callback: () => void): void {
   window.addEventListener('pagehide', listener, true);
 }
 
+function activationStart(): number {
+  try {
+    const entry = performance.getEntriesByType('navigation')[0] as (PerformanceEntry & { activationStart?: number }) | undefined;
+    return (entry && entry.activationStart) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 function watchLCP(report: VitalReport): void {
   // A page that loads in a background tab has no meaningful LCP.
   if (document.visibilityState === 'hidden') return;
@@ -38,7 +47,8 @@ function watchLCP(report: VitalReport): void {
   let done = false;
   const read = (entries: PerformanceEntry[]) => {
     const last = entries[entries.length - 1];
-    if (last && !done) value = last.startTime;
+    // For a prerendered page, the time since the visitor opened it.
+    if (last && !done) value = Math.max(last.startTime - activationStart(), 0);
   };
   const observer = observe('largest-contentful-paint', read);
   if (!observer) return;
@@ -62,6 +72,11 @@ function watchCLS(report: VitalReport): void {
   let sessionStart = 0;
   let sessionEnd = 0;
   let reported: number | undefined;
+  // A tab that opens in the background and closes unseen has no layout to shift.
+  let shown = document.visibilityState !== 'hidden';
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') shown = true;
+  }, true);
   const read = (entries: PerformanceEntry[]) => {
     for (const entry of entries as LayoutShift[]) {
       if (entry.hadRecentInput) continue;
@@ -79,7 +94,7 @@ function watchCLS(report: VitalReport): void {
   if (!observer) return;
   onHidden(() => {
     read(observer.takeRecords());
-    if (max !== reported) {
+    if (shown && max !== reported) {
       reported = max;
       report('cls', max);
     }
