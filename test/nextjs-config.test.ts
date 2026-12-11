@@ -1,0 +1,728 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { decodeVlq, encodeVlq, flattenSourceMap } from '../src/sourcemap-flatten';
+import { withCronitorConfig, type NextConfigObjectLike } from '../src/nextjs-config';
+
+const APP_KEY = 'app_0123456789abcdef';
+const API_KEY = 'secret_test_api_key_9876543210';
+
+interface DecodedLookup {
+  source: string;
+  origLine: number;
+  origCol: number;
+  name: string | null;
+}
+
+interface ParsedMultipartPart {
+  field: string;
+  filename: string | null;
+  contentType: string | null;
+  data: Buffer;
+}
+
+function parseMultipart(body: Buffer, contentType: string): ParsedMultipartPart[] {
+  const m = /boundary=(?:"([^"]+)"|([^\s;]+))/.exec(contentType);
+  assert.ok(m, `missing multipart boundary in ${contentType}`);
+  const boundary = m[1] || m[2];
+  const delim = Buffer.from(`--${boundary}`);
+  const parts: ParsedMultipartPart[] = [];
+
+  let idx = body.indexOf(delim);
+  while (idx !== -1) {
+    let start = idx + delim.length;
+    if (body[start] === 45 && body[start + 1] === 45) break; // '--' end boundary
+    if (body[start] === 13 && body[start + 1] === 10) start += 2;
+
+    const nextIdx = body.indexOf(delim, start);
+    if (nextIdx === -1) break;
+    let end = nextIdx;
+    if (end >= 2 && body[end - 2] === 13 && body[end - 1] === 10) end -= 2;
+
+    const chunk = body.subarray(start, end);
+    const sep = chunk.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const headerText = chunk.subarray(0, sep).toString('utf8');
+      const data = chunk.subarray(sep + 4);
+      const disp = /content-disposition:\s*form-data;\s*([^\r\n]+)/i.exec(headerText)?.[1] ?? '';
+      const field = /\bname="([^"]+)"/.exec(disp)?.[1] ?? '';
+      const filename = /\bfilename="([^"]+)"/.exec(disp)?.[1] ?? null;
+      const partCt = /content-type:\s*([^\r\n]+)/i.exec(headerText)?.[1]?.trim() ?? null;
+      parts.push({ field, filename, contentType: partCt, data });
+    }
+    idx = nextIdx;
+  }
+  return parts;
+}
+
+function resolvePathForTest(source: string, sourceRoot: string): string {
+  if (sourceRoot && source && !source.includes('://') && !source.startsWith('/') && !source.startsWith('[project]/')) {
+    return sourceRoot.endsWith('/') ? `${sourceRoot}${source}` : `${sourceRoot}/${source}`;
+  }
+  return source || sourceRoot;
+}
+
+function lookupFlatMap(mapObj: Record<string, unknown>, targetLine: number, targetCol: number): DecodedLookup | null {
+  const mappings = mapObj.mappings as string;
+  const sources = (mapObj.sources as string[]) || [];
+  const names = (mapObj.names as string[]) || [];
+  const sourceRoot = typeof mapObj.sourceRoot === 'string' ? mapObj.sourceRoot : '';
+
+  let line = 0;
+  let genCol = 0;
+  let sourceIdx = 0;
+  let origLine = 0;
+  let origCol = 0;
+  let nameIdx = 0;
+  let pos = 0;
+  let best: DecodedLookup | null = null;
+  let bestCol = -1;
+
+  while (pos < mappings.length) {
+    const ch = mappings.charCodeAt(pos);
+    if (ch === 59) {
+      if (line === targetLine) break;
+      line++;
+      genCol = 0;
+      pos++;
+      continue;
+    }
+    if (ch === 44) {
+      pos++;
+      continue;
+    }
+
+    const d0 = decodeVlq(mappings, pos);
+    genCol += d0.value;
+    pos = d0.next;
+
+    let mapped = false;
+    let segName = -1;
+    if (pos < mappings.length && mappings.charCodeAt(pos) !== 44 && mappings.charCodeAt(pos) !== 59) {
+      mapped = true;
+      const d1 = decodeVlq(mappings, pos);
+      sourceIdx += d1.value;
+      pos = d1.next;
+      const d2 = decodeVlq(mappings, pos);
+      origLine += d2.value;
+      pos = d2.next;
+      const d3 = decodeVlq(mappings, pos);
+      origCol += d3.value;
+      pos = d3.next;
+      if (pos < mappings.length && mappings.charCodeAt(pos) !== 44 && mappings.charCodeAt(pos) !== 59) {
+        const d4 = decodeVlq(mappings, pos);
+        nameIdx += d4.value;
+        pos = d4.next;
+        segName = nameIdx;
+      }
+    }
+
+    if (line === targetLine && genCol <= targetCol && genCol >= bestCol) {
+      bestCol = genCol;
+      if (mapped && sourceIdx >= 0 && sourceIdx < sources.length) {
+        best = {
+          source: resolvePathForTest(sources[sourceIdx], sourceRoot),
+          origLine,
+          origCol,
+          name: segName >= 0 && segName < names.length ? names[segName] : null,
+        };
+      } else {
+        best = null;
+      }
+    }
+  }
+  return best;
+}
+
+function lookupIndexMap(mapObj: Record<string, unknown>, targetLine: number, targetCol: number): DecodedLookup | null {
+  if (!Array.isArray(mapObj.sections)) {
+    return lookupFlatMap(mapObj, targetLine, targetCol);
+  }
+  const sections = mapObj.sections as Array<{ offset: { line: number; column: number }; map: Record<string, unknown> }>;
+  let chosen: { offset: { line: number; column: number }; map: Record<string, unknown> } | null = null;
+  for (const sec of sections) {
+    const afterStart =
+      sec.offset.line < targetLine || (sec.offset.line === targetLine && sec.offset.column <= targetCol);
+    if (afterStart) {
+      chosen = sec;
+    } else {
+      break;
+    }
+  }
+  if (!chosen) return null;
+  const relLine = targetLine - chosen.offset.line;
+  const relCol = relLine === 0 ? targetCol - chosen.offset.column : targetCol;
+  return lookupIndexMap(chosen.map, relLine, relCol);
+}
+
+function encodeSimpleMappings(lines: Array<Array<[number] | [number, number, number, number] | [number, number, number, number, number]>>): string {
+  let prevSource = 0;
+  let prevOrigLine = 0;
+  let prevOrigCol = 0;
+  let prevName = 0;
+  return lines
+    .map((segs) => {
+      let prevCol = 0;
+      return segs
+        .map((seg) => {
+          let out = encodeVlq(seg[0] - prevCol);
+          prevCol = seg[0];
+          if (seg.length >= 4) {
+            out += encodeVlq(seg[1] - prevSource);
+            prevSource = seg[1];
+            out += encodeVlq(seg[2] - prevOrigLine);
+            prevOrigLine = seg[2];
+            out += encodeVlq(seg[3] - prevOrigCol);
+            prevOrigCol = seg[3];
+            if (seg.length === 5) {
+              out += encodeVlq(seg[4] - prevName);
+              prevName = seg[4];
+            }
+          }
+          return out;
+        })
+        .join(',');
+    })
+    .join(';');
+}
+
+async function startMockServer(
+  handler: (req: http.IncomingMessage, body: Buffer, res: http.ServerResponse) => void,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => handler(req, Buffer.concat(chunks), res));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+function makeFakeWebpackCompiler(outputPath: string) {
+  let tapCallback: ((compilation: unknown) => Promise<void>) | null = null;
+  const compiler = {
+    options: { output: { path: outputPath } },
+    hooks: {
+      afterEmit: {
+        tapPromise(_name: string, fn: (compilation: unknown) => Promise<void>) {
+          tapCallback = fn;
+        },
+      },
+    },
+  };
+  return {
+    compiler,
+    async emit() {
+      assert.ok(tapCallback, 'expected plugin to tap afterEmit');
+      await tapCallback({});
+    },
+  };
+}
+
+function createFakeNextApp(nextVersion: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-nextcfg-'));
+  const pkgDir = path.join(dir, 'node_modules', 'next');
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'next', version: nextVersion }));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'test-app', private: true }));
+  return dir;
+}
+
+describe('flattenSourceMap', () => {
+  it('flattens a multi-section and nested index map with identical lookup results everywhere', () => {
+    const indexMap: Record<string, unknown> = {
+      version: 3,
+      file: 'chunk-abc.js',
+      debugId: '11111111-1111-4111-8111-111111111111',
+      debug_id: '11111111-1111-4111-8111-111111111111',
+      sections: [
+        {
+          // Shifted by 1 line (e.g. after injectDebugIds).
+          offset: { line: 1, column: 0 },
+          map: {
+            version: 3,
+            sourceRoot: 'turbopack:///[project]',
+            sources: ['src/alpha.ts', 'src/shared.ts'],
+            sourcesContent: ['export function alpha() { return 1; }\n', null],
+            names: ['alpha', 'sharedFn'],
+            mappings: encodeSimpleMappings([
+              [
+                [0, 0, 0, 0, 0],
+                [14],
+                [20, 1, 2, 4, 1],
+              ],
+              [[4, 0, 0, 16]],
+            ]),
+          },
+        },
+        {
+          // Mid-line section starting at column 18 on line 2, with a gap before its first mapping on line 0.
+          offset: { line: 2, column: 18 },
+          map: {
+            version: 3,
+            sources: ['turbopack:///[project]/src/shared.ts', 'turbopack:///[project]/src/beta.ts'],
+            sourcesContent: ['export const shared = () => 42;\n', 'export function beta() { throw new Error("boom"); }\n'],
+            names: ['beta', 'sharedFn'],
+            mappings: encodeSimpleMappings([
+              [
+                [4, 0, 0, 13, 1],
+                [12, 1, 0, 0, 0],
+              ],
+              [
+                [0, 1, 0, 25],
+                [15, 0, 0, 28],
+              ],
+            ]),
+          },
+        },
+        {
+          // Nested indexed section starting at line 5, column 0.
+          offset: { line: 5, column: 0 },
+          map: {
+            version: 3,
+            sections: [
+              {
+                offset: { line: 0, column: 6 },
+                map: {
+                  version: 3,
+                  sources: ['src/nested.ts'],
+                  sourcesContent: ['export const nested = true;\n'],
+                  names: ['nested'],
+                  mappings: encodeSimpleMappings([[[0, 0, 0, 13, 0]]]),
+                },
+              },
+              {
+                offset: { line: 1, column: 0 },
+                map: {
+                  version: 3,
+                  sources: ['src/nested2.ts'],
+                  sourcesContent: ['export const n2 = 2;\n'],
+                  names: ['n2'],
+                  mappings: encodeSimpleMappings([[[2, 0, 0, 13, 0]]]),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const result = flattenSourceMap(indexMap);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+
+    assert.equal(result.flattened, true);
+    assert.equal('sections' in result.map, false);
+    assert.equal(result.map.version, 3);
+    assert.equal(result.map.file, 'chunk-abc.js');
+    assert.equal(result.map.debugId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(result.map.debug_id, '11111111-1111-4111-8111-111111111111');
+    // `src/shared.ts` is deduplicated by resolved path and filled with sourcesContent from section 1.
+    assert.equal(result.map.sources.filter((s) => s.endsWith('src/shared.ts')).length, 1);
+    const sharedIdx = result.map.sources.findIndex((s) => s.endsWith('src/shared.ts'));
+    assert.equal(result.map.sourcesContent?.[sharedIdx], 'export const shared = () => 42;\n');
+
+    // Every (line, col) must resolve identically in the index map and the flattened map.
+    for (let line = 0; line <= 7; line++) {
+      for (let col = 0; col <= 45; col++) {
+        const expected = lookupIndexMap(indexMap, line, col);
+        const actual = lookupFlatMap(result.map as unknown as Record<string, unknown>, line, col);
+        assert.deepEqual(
+          actual,
+          expected,
+          `mismatch at line=${line}, col=${col}: actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`,
+        );
+      }
+    }
+  });
+
+  it('rejects index map sections that reference an external url', () => {
+    const result = flattenSourceMap({
+      version: 3,
+      sections: [{ offset: { line: 0, column: 0 }, url: 'https://example.com/part.js.map' }],
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.match(result.reason, /external URL/i);
+    }
+  });
+
+  it('returns already-flat v3 maps untouched', () => {
+    const flat = { version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' };
+    const result = flattenSourceMap(flat);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.flattened, false);
+      assert.equal(result.map, flat);
+    }
+  });
+});
+
+describe('withCronitorConfig', () => {
+  it('composes object, sync function, and async function configs without mutating inputs, and is a no-op in dev', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+    try {
+      const userObj: NextConfigObjectLike = { poweredByHeader: false };
+      const wrappedObj = withCronitorConfig(userObj, { appKey: APP_KEY, apiKey: API_KEY });
+      assert.notEqual(wrappedObj, userObj);
+      assert.equal(userObj.productionBrowserSourceMaps, undefined, 'user object not mutated');
+      assert.equal(wrappedObj.productionBrowserSourceMaps, true);
+      assert.equal(typeof wrappedObj.compiler?.runAfterProductionCompile, 'function');
+      assert.equal(wrappedObj.webpack, undefined, 'Next >= 15.4 uses runAfterProductionCompile without touching webpack');
+
+      // disable: true returns original untouched.
+      assert.equal(withCronitorConfig(userObj, { disable: true }), userObj);
+
+      // Sync function config: dev phase returns user config untouched; prod phase wraps it.
+      const syncFn = (phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
+        ...defaultConfig,
+        poweredByHeader: phase === 'phase-development-server',
+      });
+      const wrappedSync = withCronitorConfig(syncFn, { appKey: APP_KEY, apiKey: API_KEY });
+      const devResult = wrappedSync('phase-development-server', { defaultConfig: {} });
+      assert.equal(devResult.productionBrowserSourceMaps, undefined);
+      assert.equal(devResult.compiler, undefined);
+      assert.equal(devResult.webpack, undefined);
+
+      const prodResult = wrappedSync('phase-production-build', { defaultConfig: {} });
+      assert.equal(prodResult.productionBrowserSourceMaps, true);
+      assert.equal(typeof prodResult.compiler?.runAfterProductionCompile, 'function');
+
+      // Async function config: dev is no-op, prod wraps and preserves user's runAfterProductionCompile.
+      const callOrder: string[] = [];
+      const asyncFn = async (phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
+        ...defaultConfig,
+        compiler: {
+          runAfterProductionCompile: async () => {
+            callOrder.push(`user:${phase}`);
+          },
+        },
+      });
+      const wrappedAsync = withCronitorConfig(asyncFn, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
+      const asyncDev = await wrappedAsync('phase-development-server', { defaultConfig: {} });
+      assert.equal(asyncDev.productionBrowserSourceMaps, undefined);
+
+      const asyncProd = await wrappedAsync('phase-production-build', { defaultConfig: {} });
+      assert.equal(asyncProd.productionBrowserSourceMaps, true);
+      await asyncProd.compiler?.runAfterProductionCompile?.({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(callOrder, ['user:phase-production-build']);
+    } finally {
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses webpack plugin on Next < 15.4, preserves user webpack fn, and skips dev/server compilations', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('14.2.35');
+    process.chdir(appDir);
+    try {
+      const userCalls: string[] = [];
+      const userConfig: NextConfigObjectLike = {
+        webpack(cfg, ctx) {
+          userCalls.push(`${ctx.dev ? 'dev' : 'prod'}:${ctx.isServer ? 'server' : 'client'}`);
+          return { ...cfg, custom: true };
+        },
+      };
+      const wrapped = withCronitorConfig(userConfig, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
+      assert.equal(wrapped.compiler, undefined);
+      assert.equal(typeof wrapped.webpack, 'function');
+
+      const devCfg = wrapped.webpack!({ plugins: [] }, { dev: true, isServer: false });
+      assert.equal(devCfg.custom, true);
+      assert.equal(devCfg.plugins?.length, 0, 'dev build gets no plugin');
+
+      const serverCfg = wrapped.webpack!({ plugins: [] }, { dev: false, isServer: true });
+      assert.equal(serverCfg.plugins?.length, 0, 'server build gets no plugin');
+
+      const clientCfg = wrapped.webpack!({ plugins: [] }, { dev: false, isServer: false });
+      assert.equal(clientCfg.plugins?.length, 1, 'prod client build gets plugin');
+      assert.deepEqual(userCalls, ['dev:client', 'prod:server', 'prod:client']);
+    } finally {
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('injects debug IDs, skips upload with one warning when keys are missing, and does not throw', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticDir = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticDir, { recursive: true });
+    const jsPath = path.join(staticDir, 'app.js');
+    const mapPath = path.join(staticDir, 'app.js.map');
+    fs.writeFileSync(jsPath, 'console.log("hi");\n//# sourceMappingURL=app.js.map\n');
+    fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['src/app.ts'], names: [], mappings: 'AAAA' }));
+
+    const prevKey = process.env.CRONITOR_API_KEY;
+    delete process.env.CRONITOR_API_KEY;
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig({}, {});
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      assert.equal(warnings.length, 1, 'logs missing key warning once');
+      assert.match(warnings[0], /\[cronitor-browser\].*missing apiKey or appKey/i);
+      const jsAfter = fs.readFileSync(jsPath, 'utf8');
+      assert.match(jsAfter, /\/\/# debugId=[0-9a-f-]{36}/);
+      assert.doesNotMatch(jsAfter, /sourceMappingURL=/);
+      assert.equal(fs.existsSync(mapPath), false, 'deletes map created because wrapper enabled productionBrowserSourceMaps');
+    } finally {
+      console.warn = origWarn;
+      if (prevKey !== undefined) process.env.CRONITOR_API_KEY = prevKey;
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uploads flattened maps and paired JS with Basic auth, aligned names, release, retries 5xx, does not retry 4xx, never leaks apiKey, and deletes maps', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const received: Array<{
+      url: string;
+      auth: string | undefined;
+      parts: ParsedMultipartPart[];
+    }> = [];
+    let attempt = 0;
+
+    const srv = await startMockServer((req, body, res) => {
+      attempt++;
+      const parts = parseMultipart(body, req.headers['content-type'] || '');
+      received.push({ url: req.url || '', auth: req.headers.authorization, parts });
+
+      // First request fails with 503 to verify retry.
+      if (attempt === 1) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `temporary failure for ${API_KEY}` }));
+        return;
+      }
+
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+    });
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const jsPath = path.join(staticChunks, 'main.js');
+    const mapPath = path.join(staticChunks, 'main.js.map');
+    fs.writeFileSync(jsPath, 'export function run(){return 1}\n//# sourceMappingURL=main.js.map\n');
+    // Indexed source map (like Next 16 Turbopack).
+    fs.writeFileSync(
+      mapPath,
+      JSON.stringify({
+        version: 3,
+        file: 'main.js',
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: { version: 3, sources: ['src/main.ts'], names: ['run'], mappings: 'AAAA,SAASA' },
+          },
+        ],
+      }),
+    );
+
+    const logs: string[] = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...args: unknown[]) => logs.push(args.join(' '));
+    console.warn = (...args: unknown[]) => logs.push(args.join(' '));
+
+    try {
+      const wrapped = withCronitorConfig(
+        { basePath: '/docs' },
+        {
+          appKey: APP_KEY,
+          apiKey: API_KEY,
+          apiUrl: srv.url,
+          release: 'web@2.0.0',
+        },
+      );
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      assert.equal(attempt, 2, 'retried once after 503');
+      const last = received[1];
+      assert.equal(last.url, `/api/error-apps/${APP_KEY}/sourcemaps`);
+      assert.equal(last.auth, `Basic ${Buffer.from(`${API_KEY}:`).toString('base64')}`);
+
+      const releases = last.parts.filter((p) => p.field === 'release').map((p) => p.data.toString('utf8'));
+      assert.deepEqual(releases, ['web@2.0.0']);
+      assert.equal(last.parts.filter((p) => p.field === 'debug_id').length, 0, 'never sends debug_id form field');
+
+      const files = last.parts.filter((p) => p.field === 'file');
+      const names = last.parts.filter((p) => p.field === 'name').map((p) => p.data.toString('utf8'));
+      assert.equal(files.length, 2);
+      assert.equal(names.length, 2);
+      assert.deepEqual(names, ['~/docs/_next/static/chunks/main.js.map', '~/docs/_next/static/chunks/main.js']);
+
+      const uploadedMap = JSON.parse(files[0].data.toString('utf8'));
+      assert.equal('sections' in uploadedMap, false, 'uploaded map was flattened');
+      assert.equal(uploadedMap.version, 3);
+      assert.equal(uploadedMap.mappings, ';AAAA,SAASA');
+      assert.match(uploadedMap.debugId, /^[0-9a-f-]{36}$/);
+
+      const uploadedJs = files[1].data.toString('utf8');
+      assert.ok(uploadedJs.includes(`//# debugId=${uploadedMap.debugId}`));
+      assert.ok(uploadedJs.includes('//# sourceMappingURL=main.js.map'));
+
+      // After upload: .map deleted and //# sourceMappingURL= stripped, //# debugId= kept.
+      assert.equal(fs.existsSync(mapPath), false);
+      const diskJs = fs.readFileSync(jsPath, 'utf8');
+      assert.ok(diskJs.includes(`//# debugId=${uploadedMap.debugId}`));
+      assert.doesNotMatch(diskJs, /sourceMappingURL=/);
+
+      assert.ok(logs.some((l) => l.includes('[cronitor-browser] uploaded 1 source map (1 request)')));
+      for (const line of logs) {
+        assert.equal(line.includes(API_KEY), false, 'API key must never appear in console output');
+        assert.equal(line.includes(Buffer.from(`${API_KEY}:`).toString('base64')), false);
+      }
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not retry 4xx errors, sanitizes leaked keys in errors, and respects deleteSourceMapsAfterUpload on user-enabled maps', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('14.2.35');
+    process.chdir(appDir);
+
+    let hits = 0;
+    const srv = await startMockServer((_req, _body, res) => {
+      hits++;
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: `Unauthorized for key ${API_KEY}` }));
+    });
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const jsPath = path.join(staticChunks, 'chunk.js');
+    const mapPath = path.join(staticChunks, 'chunk.js.map');
+    fs.writeFileSync(jsPath, 'console.log(1);\n//# sourceMappingURL=chunk.js.map\n');
+    fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['src/c.ts'], names: [], mappings: 'AAAA' }));
+
+    const logs: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => logs.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig(
+        { productionBrowserSourceMaps: true },
+        {
+          appKey: APP_KEY,
+          apiKey: API_KEY,
+          apiUrl: srv.url,
+          failOnError: true,
+        },
+      );
+      const wpCfg = wrapped.webpack!({ plugins: [] }, { dev: false, isServer: false });
+      const { compiler, emit } = makeFakeWebpackCompiler(path.join(appDir, '.next'));
+      (wpCfg.plugins![0] as { apply: (c: typeof compiler) => void }).apply(compiler);
+
+      await assert.rejects(
+        () => emit(),
+        (err: Error) => {
+          assert.match(err.message, /HTTP 401/);
+          assert.equal(err.message.includes(API_KEY), false, 'thrown error must not contain API key');
+          return true;
+        },
+      );
+      assert.equal(hits, 1, '401 must not be retried');
+      assert.equal(fs.existsSync(mapPath), true, 'user-enabled source maps are kept on failed upload');
+    } finally {
+      console.warn = origWarn;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores symlinks escaping <distDir>/static', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-outside-'));
+    process.chdir(appDir);
+
+    const outsideJs = path.join(outsideDir, 'secret.js');
+    const outsideMap = path.join(outsideDir, 'secret.js.map');
+    const origOutsideJs = 'export const secret = 1;\n//# sourceMappingURL=secret.js.map\n';
+    const origOutsideMap = JSON.stringify({ version: 3, sources: ['secret.ts'], names: [], mappings: 'AAAA' });
+    fs.writeFileSync(outsideJs, origOutsideJs);
+    fs.writeFileSync(outsideMap, origOutsideMap);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    // Real in-bounds file pair.
+    const realJs = path.join(staticChunks, 'real.js');
+    const realMap = path.join(staticChunks, 'real.js.map');
+    fs.writeFileSync(realJs, 'export const ok = 1;\n//# sourceMappingURL=real.js.map\n');
+    fs.writeFileSync(realMap, JSON.stringify({ version: 3, sources: ['real.ts'], names: [], mappings: 'AAAA' }));
+
+    // Symlinked JS + map escaping staticDir.
+    fs.symlinkSync(outsideJs, path.join(staticChunks, 'escape.js'));
+    fs.symlinkSync(outsideMap, path.join(staticChunks, 'escape.js.map'));
+    // Real JS whose sibling .map is a symlink escaping staticDir.
+    const hybridJs = path.join(staticChunks, 'hybrid.js');
+    fs.writeFileSync(hybridJs, 'export const h = 1;\n//# sourceMappingURL=hybrid.js.map\n');
+    fs.symlinkSync(outsideMap, path.join(staticChunks, 'hybrid.js.map'));
+
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((req, body, res) => {
+      const parts = parseMultipart(body, req.headers['content-type'] || '');
+      for (const p of parts) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+    });
+
+    try {
+      const wrapped = withCronitorConfig(
+        {},
+        {
+          appKey: APP_KEY,
+          apiKey: API_KEY,
+          apiUrl: srv.url,
+          silent: true,
+        },
+      );
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      assert.deepEqual(uploadedNames, ['~/_next/static/chunks/real.js.map', '~/_next/static/chunks/real.js']);
+      assert.equal(fs.readFileSync(outsideJs, 'utf8'), origOutsideJs, 'outside JS untouched');
+      assert.equal(fs.readFileSync(outsideMap, 'utf8'), origOutsideMap, 'outside map untouched');
+      assert.equal(fs.existsSync(outsideMap), true, 'outside map not deleted');
+      assert.equal(fs.existsSync(realMap), false, 'in-bounds map deleted');
+    } finally {
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+});

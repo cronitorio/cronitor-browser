@@ -42,6 +42,93 @@ import { Checks } from '../test/nextjs/lib/checks.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nextjsDir = path.join(root, 'test', 'nextjs');
 const SCENARIO_TIMEOUT_MS = 45_000;
+const SOURCEMAP_APP_KEY = 'app_0123456789abcdef';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function findRemainingMaps(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) findRemainingMaps(full, out);
+    else if (entry.isFile() && entry.name.endsWith('.map')) out.push(full);
+  }
+  return out;
+}
+
+function verifySourceMapUploads({ appDir, sink }) {
+  const expectedAuth = `Basic ${Buffer.from(`${INGEST_KEY}:`).toString('base64')}`;
+  const uploads = sink.sourcemapUploads;
+  if (!uploads || uploads.length === 0) {
+    throw new Error('expected at least one source map upload request during next build');
+  }
+
+  const uploadedDebugIds = new Set();
+  let totalMaps = 0;
+
+  for (const upload of uploads) {
+    if (upload.appKey !== SOURCEMAP_APP_KEY) {
+      throw new Error(`expected upload appKey ${SOURCEMAP_APP_KEY}, got ${upload.appKey}`);
+    }
+    if (upload.authorization !== expectedAuth) {
+      throw new Error('source map upload Basic Authorization header did not carry the expected API key');
+    }
+    if (upload.release !== RELEASE) {
+      throw new Error(`expected upload release ${RELEASE}, got ${upload.release}`);
+    }
+
+    const mapParts = upload.parts.filter((p) => !p.isJs);
+    const jsByMapName = new Map();
+    for (const jp of upload.parts.filter((p) => p.isJs)) {
+      const jsText = jp.bytes.toString('utf8');
+      const smMatch = /\/\/[#@][ \t]*sourceMappingURL=([^\r\n]+)/.exec(jsText);
+      if (smMatch) {
+        const smTarget = smMatch[1].trim().split('?', 1)[0].split('#', 1)[0];
+        const resolvedMapName = smTarget.startsWith('~/')
+          ? smTarget
+          : `~/${path.posix.normalize(path.posix.join(path.posix.dirname(jp.name.replace(/^~\/+/, '')), smTarget))}`;
+        jsByMapName.set(resolvedMapName, { part: jp, text: jsText });
+      }
+    }
+
+    for (const mp of mapParts) {
+      totalMaps++;
+      if (!mp.name.startsWith('~/_next/static/')) {
+        throw new Error(`uploaded map name must start with ~/_next/static/, got ${mp.name}`);
+      }
+      const parsed = JSON.parse(mp.bytes.toString('utf8'));
+      if ('sections' in parsed) {
+        throw new Error(`uploaded map ${mp.name} still contains sections`);
+      }
+      const debugId = parsed.debugId || parsed.debug_id;
+      if (typeof debugId !== 'string' || !UUID_RE.test(debugId)) {
+        throw new Error(`uploaded map ${mp.name} is missing a valid debugId`);
+      }
+      const pairedJs = jsByMapName.get(mp.name);
+      if (!pairedJs) {
+        throw new Error(`uploaded map ${mp.name} has no paired JS part in the same request`);
+      }
+      if (!pairedJs.part.name.startsWith('~/_next/static/')) {
+        throw new Error(`uploaded JS name must start with ~/_next/static/, got ${pairedJs.part.name}`);
+      }
+      if (!pairedJs.text.includes(`//# debugId=${debugId}`)) {
+        throw new Error(`paired JS ${pairedJs.part.name} does not carry //# debugId=${debugId}`);
+      }
+      uploadedDebugIds.add(debugId.toLowerCase());
+    }
+  }
+
+  if (totalMaps < 1) {
+    throw new Error('expected at least one uploaded source map');
+  }
+
+  const remainingMaps = findRemainingMaps(path.join(appDir, '.next', 'static'));
+  if (remainingMaps.length > 0) {
+    throw new Error(`expected no .map files left under .next/static, found ${remainingMaps.length}: ${remainingMaps[0]}`);
+  }
+
+  log(`source maps verified: ${totalMaps} map(s) uploaded across ${uploads.length} request(s), 0 .map files left in .next/static`);
+  return uploadedDebugIds;
+}
 
 function parseArgs(argv) {
   const args = { next: null, workDir: null, keep: false, reuse: false, only: null, saveEnvelopes: null, report: null, list: false };
@@ -217,6 +304,8 @@ async function main() {
     );
     fs.writeFileSync(path.join(workDir, 'next-build.log'), buildLog);
 
+    const uploadedDebugIds = verifySourceMapUploads({ appDir, sink });
+
     app = await timed('next start', () => startNext({ appDir, env: appEnv }));
     log(`application listening on ${app.baseUrl}`);
 
@@ -228,6 +317,7 @@ async function main() {
       baseUrl: app.baseUrl,
       appDir,
       sink,
+      uploadedDebugIds,
       httpRequest,
       serverLog: () => app.log,
       browser: async () => (browser ??= await chromium.launch()),

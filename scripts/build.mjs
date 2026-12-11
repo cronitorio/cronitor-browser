@@ -24,6 +24,9 @@ function siblingExternalPlugin(ext, externalSiblings) {
       if (externalSiblings.includes('react')) {
         build.onResolve({ filter: /^\.\/react(?:\.js)?$/ }, () => ({ path: `./react.${ext}`, external: true }));
       }
+      if (externalSiblings.includes('debug-ids')) {
+        build.onResolve({ filter: /^\.\/debug-ids(?:\.js)?$/ }, () => ({ path: `./debug-ids.${ext}`, external: true }));
+      }
     },
   };
 }
@@ -37,6 +40,7 @@ const entries = [
   { name: 'nextjs-rum', entry: 'src/nextjs-rum.ts', platform: 'browser', external: ['react'], siblings: ['rum'], banner: "'use client';" },
   { name: 'nextjs-server', entry: 'src/nextjs-server.ts', platform: 'neutral', external: [], siblings: [] },
   { name: 'debug-ids', entry: 'src/debug-ids.ts', platform: 'node', external: ['node:*', 'esbuild'], siblings: [] },
+  { name: 'nextjs-config', entry: 'src/nextjs-config.ts', platform: 'node', external: ['node:*', 'next', 'webpack'], siblings: ['debug-ids'] },
 ];
 
 for (const cfg of entries) {

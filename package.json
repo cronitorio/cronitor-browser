@@ -77,6 +77,16 @@
         "default": "./dist/nextjs-server.cjs"
       }
     },
+    "./nextjs/config": {
+      "import": {
+        "types": "./dist/nextjs-config.d.ts",
+        "default": "./dist/nextjs-config.mjs"
+      },
+      "require": {
+        "types": "./dist/nextjs-config.d.cts",
+        "default": "./dist/nextjs-config.cjs"
+      }
+    },
     "./debug-ids": {
       "import": {
         "types": "./dist/debug-ids.d.ts",

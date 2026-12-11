@@ -173,6 +173,7 @@ Tested with real applications (`next build` and `next start`) on Next.js 14.2, 1
 
 - `cronitor-browser/nextjs` reports from the browser: client components, `app/error.js`, `instrumentation-client.js`.
 - `cronitor-browser/nextjs/server` reports from the server: route handlers, Server Components, Server Actions, middleware, `instrumentation.js`.
+- `cronitor-browser/nextjs/config` wraps `next.config.mjs` / `next.config.ts` (Node.js only) to inject debug IDs and upload client source maps during `next build`.
 
 In server code, `captureException` and `captureMessage` from `cronitor-browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. With the webpack build of Next.js 14 and 15, an Edge route handler that imports `cronitor-browser/nextjs` does not build at all (`'Component' is not exported from 'react'`). `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
 
@@ -227,6 +228,69 @@ export async function GET() {
 Next.js passes `onRequestError` what a request handler or a render throws. On the Node.js runtime the SDK also reports an exception that nothing caught, for example one thrown in a timer or in an event listener. It only observes (`uncaughtExceptionMonitor`): Next.js still logs the error, and the process goes on or exits exactly as it would without the SDK. `captureUncaughtExceptions: false` in `init()` turns this off.
 
 Unhandled promise rejections are not reported. Next.js logs them and goes on (many come from data that was requested early and then not needed), and Node.js has no way to observe them without taking part in whether the process exits. Report the ones that matter yourself: `promise.catch((error) => Cronitor.captureException(error))`. On the Edge runtime nothing outside `onRequestError` and your own capture calls is reported.
+
+### Source maps in Next.js (`withCronitorConfig`)
+
+`withCronitorConfig(nextConfig, options)` wraps your Next.js configuration so that `next build` injects TC39 debug IDs into client bundles under `<distDir>/static` and uploads the JS and `.map` pairs to Cronitor. During `next dev` it does nothing beyond returning your configuration.
+
+`next.config.mjs`:
+
+```js
+import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  // your Next.js options
+};
+
+export default withCronitorConfig(nextConfig, {
+  appKey: 'app_0123456789abcdef', // Error App key (app_...)
+  // apiKey defaults to process.env.CRONITOR_API_KEY (needs errors:write scope)
+  release: process.env.NEXT_PUBLIC_RELEASE,
+});
+```
+
+`next.config.ts`:
+
+```ts
+import type { NextConfig } from 'next';
+import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+
+const nextConfig: NextConfig = {
+  // your Next.js options
+};
+
+export default withCronitorConfig(nextConfig, {
+  appKey: 'app_0123456789abcdef',
+  release: process.env.NEXT_PUBLIC_RELEASE,
+});
+```
+
+`nextConfig` may be a plain object, a function `(phase, { defaultConfig }) => config`, or an async function; `withCronitorConfig` preserves the same contract and never mutates your config object.
+
+#### `withCronitorConfig` options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `appKey` | `string` | — | Cronitor Error App key (`app_<16 hex chars>`). Required to upload source maps; has no environment variable default. |
+| `apiKey` | `string` | `process.env.CRONITOR_API_KEY` | Cronitor API key with the `errors:write` scope, sent as HTTP Basic auth. Never printed in logs or errors. |
+| `apiUrl` | `string` | `'https://cronitor.io'` | Cronitor API base URL (uploads post to `${apiUrl}/api/error-apps/${appKey}/sourcemaps`). |
+| `release` | `string` | — | Release identifier attached to uploaded source maps (at most 255 characters). Match the `release` passed to `Cronitor.init()`. |
+| `urlPrefix` | `string` | `'~/_next/static'` (or `'~/<basePath>/_next/static'`) | Prefix prepended to paths relative to `<distDir>/static` in uploaded artifact names. `~` matches any host (including CDNs / `assetPrefix`). |
+| `uploadSourceMaps` | `boolean` | `true` | Upload source maps after injecting debug IDs. Set `false` to only inject debug IDs. |
+| `deleteSourceMapsAfterUpload` | `boolean` | `true` when `withCronitorConfig` enabled `productionBrowserSourceMaps`, else `false` | Delete `.map` files from `<distDir>/static` and strip `//# sourceMappingURL=` comments from client JS files (keeping `//# debugId=`) so source maps are not served publicly. |
+| `dryRun` | `boolean` | `false` | Inject debug IDs and log what would be uploaded without making network requests. |
+| `silent` | `boolean` | `false` | Suppress informational logs (warnings are still printed, except the missing-key warning). |
+| `failOnError` | `boolean` | `false` | Throw on upload or configuration errors so `next build` fails. When `false`, upload failures log a warning and the build continues. |
+| `disable` | `boolean` | `false` | Return `nextConfig` untouched. |
+| `timeoutMs` | `number` | `30000` | Per-request upload timeout in milliseconds. |
+
+**How it integrates with Next.js versions and bundlers:**
+
+- **Next.js 15.4+ and Next.js 16 (Turbopack and webpack):** hooks into `compiler.runAfterProductionCompile`, awaiting any existing `runAfterProductionCompile` callback first. Works with both Turbopack (Next.js 16 default) and webpack without touching `webpack` config. Indexed source maps (`sections`) emitted by Turbopack are flattened into regular Source Map v3 in memory before upload.
+- **Next.js 14 and Next.js 15.0–15.3 (webpack):** wraps `webpack(config, ctx)` (calling your `webpack` function first) and appends a plugin on the production client compilation (`!ctx.dev && !ctx.isServer`) tapping `afterEmit`.
+- **Source map generation and deletion:** if you have not set `productionBrowserSourceMaps`, `withCronitorConfig` sets `productionBrowserSourceMaps: true` for the build and deletes the generated `.map` files (and strips `//# sourceMappingURL=`) from `<distDir>/static` afterwards — even when upload is skipped, disabled, or fails — unless you pass `deleteSourceMapsAfterUpload: false`. If you explicitly set `productionBrowserSourceMaps: true`, `.map` files are kept unless you pass `deleteSourceMapsAfterUpload: true`. If you explicitly set `productionBrowserSourceMaps: false`, `withCronitorConfig` logs one warning and skips upload.
+- **Missing credentials:** if `apiKey` or `appKey` is missing, debug IDs are still injected, one warning is logged (unless `silent: true`), and the build succeeds (unless `failOnError: true`).
 
 ## Options
 
@@ -328,6 +392,8 @@ import { injectDebugIds } from 'cronitor-browser/debug-ids';
 
 injectDebugIds({ dir: 'dist' });
 ```
+
+For Next.js applications, [`withCronitorConfig`](#source-maps-in-nextjs-withcronitorconfig) (`cronitor-browser/nextjs/config`) runs this step automatically during `next build` and uploads the source maps to Cronitor.
 
 A file gets a debug ID only when a source map file is next to it. `injectDebugIds` prints a warning for the files it had to leave out (no source map file, an inline source map, a source map that is not JSON, a missing file or directory), with the first file and the number of the others. Frames of such a file cannot be matched to a source map.
 
