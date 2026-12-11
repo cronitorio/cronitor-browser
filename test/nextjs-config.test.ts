@@ -1334,7 +1334,7 @@ describe('withCronitorConfig', () => {
     }
   });
 
-  it('prefers cwd Next.js version over hoisted Next.js beside the module, while still preferring argv[1]', async () => {
+  it('installs both hooks with a run-once guard when candidate Next.js versions disagree across layouts', async () => {
     const origCwd = process.cwd();
     const origArgv1 = process.argv[1];
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-hoisted-'));
@@ -1342,18 +1342,41 @@ describe('withCronitorConfig', () => {
     const req = createRequire(path.join(repoRoot, 'package.json'));
     const esbuild = req('esbuild') as typeof import('esbuild');
 
+    let uploadHits = 0;
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((reqMsg, body, res) => {
+      uploadHits++;
+      for (const p of parseMultipart(body, reqMsg.headers['content-type'] || '')) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+
+    const writeSampleChunk = (appDir: string) => {
+      const chunksDir = path.join(appDir, '.next', 'static', 'chunks');
+      fs.rmSync(chunksDir, { recursive: true, force: true });
+      fs.mkdirSync(chunksDir, { recursive: true });
+      const jsPath = path.join(chunksDir, 'app.js');
+      const mapPath = path.join(chunksDir, 'app.js.map');
+      fs.writeFileSync(jsPath, 'console.log(1);\n//# sourceMappingURL=app.js.map\n');
+      fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' }));
+      return { jsPath, mapPath };
+    };
+
     try {
-      // Fake monorepo: hoisted next 14 beside cronitor-browser, project app in cwd has next 16.
       const monoDir = path.join(tmp, 'mono');
       const hoistedNextDir = path.join(monoDir, 'node_modules', 'next');
       const hoistedModDir = path.join(monoDir, 'node_modules', 'cronitor-browser', 'dist');
       const projectDir = path.join(monoDir, 'apps', 'web');
       const projectNextDir = path.join(projectDir, 'node_modules', 'next');
+      const localModDir = path.join(projectDir, 'node_modules', 'cronitor-browser', 'dist');
       const emptyDir = path.join(tmp, 'empty');
 
       fs.mkdirSync(hoistedNextDir, { recursive: true });
       fs.mkdirSync(hoistedModDir, { recursive: true });
       fs.mkdirSync(projectNextDir, { recursive: true });
+      fs.mkdirSync(localModDir, { recursive: true });
       fs.mkdirSync(emptyDir, { recursive: true });
 
       fs.writeFileSync(path.join(monoDir, 'package.json'), JSON.stringify({ name: 'mono', private: true }));
@@ -1362,35 +1385,89 @@ describe('withCronitorConfig', () => {
       fs.writeFileSync(path.join(projectNextDir, 'package.json'), JSON.stringify({ name: 'next', version: '16.5.1' }));
 
       const hoistedEntry = path.join(hoistedModDir, 'nextjs-config.mjs');
-      await esbuild.build({
-        entryPoints: [path.join(repoRoot, 'src', 'nextjs-config.ts')],
-        bundle: true,
-        format: 'esm',
-        platform: 'node',
-        target: 'node20',
-        external: ['node:*'],
-        outfile: hoistedEntry,
-        logLevel: 'warning',
-      });
+      const localEntry = path.join(localModDir, 'nextjs-config.mjs');
+      for (const outfile of [hoistedEntry, localEntry]) {
+        await esbuild.build({
+          entryPoints: [path.join(repoRoot, 'src', 'nextjs-config.ts')],
+          bundle: true,
+          format: 'esm',
+          platform: 'node',
+          target: 'node20',
+          external: ['node:*'],
+          outfile,
+          logLevel: 'warning',
+        });
+      }
 
       const hoistedMod = (await import(pathToFileURL(hoistedEntry).href)) as {
         withCronitorConfig: typeof withCronitorConfig;
       };
+      const localMod = (await import(pathToFileURL(localEntry).href)) as {
+        withCronitorConfig: typeof withCronitorConfig;
+      };
 
-      // Non-next argv[1] + cwd in Next 16 project -> project Next 16 wins over hoisted Next 14.
+      // Layout (a): hoisted Next 14 beside module + project Next 16 in cwd -> both hooks installed, runs once.
       process.argv[1] = path.join(monoDir, 'tools', 'build.mjs');
       process.chdir(projectDir);
-      const projectWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
-      assert.equal(typeof projectWrapped.compiler?.runAfterProductionCompile, 'function');
-      assert.equal(projectWrapped.webpack, undefined);
+      let userRunAfterCalls = 0;
+      const layoutA = hoistedMod.withCronitorConfig(
+        {
+          compiler: {
+            runAfterProductionCompile: async () => {
+              userRunAfterCalls++;
+            },
+          },
+        },
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
+      );
+      assert.equal(layoutA.productionBrowserSourceMaps, true);
+      assert.equal(typeof layoutA.compiler?.runAfterProductionCompile, 'function');
+      assert.equal(typeof layoutA.webpack, 'function');
 
-      // Non-next argv[1] + empty cwd -> falls back to module's hoisted Next 14.
+      const sampleA = writeSampleChunk(projectDir);
+      uploadHits = 0;
+      uploadedNames.length = 0;
+      const wpCfgA = layoutA.webpack!({ plugins: [] }, { dev: false, isServer: false, dir: projectDir });
+      const fakeWpA = makeFakeWebpackCompiler(path.join(projectDir, '.next'));
+      (wpCfgA.plugins![0] as { apply: (c: typeof fakeWpA.compiler) => void }).apply(fakeWpA.compiler);
+      await fakeWpA.emit();
+      await layoutA.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir });
+      assert.equal(uploadHits, 1, 'layout (a): only the first hook uploads');
+      assert.deepEqual(uploadedNames, ['~/_next/static/chunks/app.js.map']);
+      assert.equal(userRunAfterCalls, 1, 'user runAfterProductionCompile still executes');
+      assert.equal(fs.existsSync(sampleA.mapPath), false);
+      assert.match(fs.readFileSync(sampleA.jsPath, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+
+      // Layout (b): cwd root has Next 14 + module-local Next 16 -> both hooks installed, runs once.
+      process.chdir(monoDir);
+      const layoutB = localMod.withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
+      );
+      assert.equal(layoutB.productionBrowserSourceMaps, true);
+      assert.equal(typeof layoutB.compiler?.runAfterProductionCompile, 'function');
+      assert.equal(typeof layoutB.webpack, 'function');
+
+      const sampleB = writeSampleChunk(projectDir);
+      uploadHits = 0;
+      uploadedNames.length = 0;
+      await layoutB.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir });
+      const wpCfgB = layoutB.webpack!({ plugins: [] }, { dev: false, isServer: false, dir: projectDir });
+      const fakeWpB = makeFakeWebpackCompiler(path.join(projectDir, '.next'));
+      (wpCfgB.plugins![0] as { apply: (c: typeof fakeWpB.compiler) => void }).apply(fakeWpB.compiler);
+      await fakeWpB.emit();
+      assert.equal(uploadHits, 1, 'layout (b): only the first hook uploads');
+      assert.deepEqual(uploadedNames, ['~/_next/static/chunks/app.js.map']);
+      assert.equal(fs.existsSync(sampleB.mapPath), false);
+      assert.match(fs.readFileSync(sampleB.jsPath, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+
+      // Non-next argv[1] + empty cwd -> single candidate (hoisted Next 14) picks webpack only.
       process.chdir(emptyDir);
       const fallbackWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
       assert.equal(typeof fallbackWrapped.webpack, 'function');
       assert.equal(fallbackWrapped.compiler, undefined);
 
-      // Next 16 binary in argv[1] wins even when cwd has Next 14.
+      // Next 16 binary in argv[1] is unambiguous even when cwd has Next 14.
       const fakeNext16BinDir = path.join(projectNextDir, 'dist', 'bin');
       fs.mkdirSync(fakeNext16BinDir, { recursive: true });
       const fakeNext16Bin = path.join(fakeNext16BinDir, 'next');
@@ -1401,9 +1478,181 @@ describe('withCronitorConfig', () => {
       assert.equal(typeof argvWrapped.compiler?.runAfterProductionCompile, 'function');
       assert.equal(argvWrapped.webpack, undefined);
     } finally {
+      await srv.close();
       process.argv[1] = origArgv1;
       process.chdir(origCwd);
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('skips an unreadable JS chunk, counts it as skipped, and still processes remaining chunks', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    const writeChunks = () => {
+      fs.rmSync(staticChunks, { recursive: true, force: true });
+      fs.mkdirSync(staticChunks, { recursive: true });
+      for (const name of ['a.js', 'b.js', 'z.js']) {
+        fs.writeFileSync(path.join(staticChunks, name), `console.log(${JSON.stringify(name)});\n//# sourceMappingURL=${name}.map\n`);
+        fs.writeFileSync(
+          path.join(staticChunks, `${name}.map`),
+          JSON.stringify({ version: 3, sources: [`${name}.ts`], names: [], mappings: 'AAAA' }),
+        );
+      }
+      fs.chmodSync(path.join(staticChunks, 'b.js'), 0o000);
+    };
+
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((req, body, res) => {
+      for (const p of parseMultipart(body, req.headers['content-type'] || '')) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    const origLog = console.log;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    console.log = () => {};
+
+    try {
+      writeChunks();
+      const wrappedWarn = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: false },
+      );
+      await wrappedWarn.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      uploadedNames.sort();
+      assert.deepEqual(uploadedNames, [
+        '~/_next/static/chunks/a.js.map',
+        '~/_next/static/chunks/z.js.map',
+      ]);
+      assert.match(fs.readFileSync(path.join(staticChunks, 'a.js'), 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+      assert.match(fs.readFileSync(path.join(staticChunks, 'z.js'), 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+      assert.equal(fs.readdirSync(staticChunks).filter((f) => f.endsWith('.map')).length, 0);
+      assert.ok(warnings.some((w) => w.includes('skipping b.js')));
+      assert.ok(warnings.some((w) => w.includes('1 source map skipped')));
+
+      // failOnError: true uploads readable chunks and then throws for the skipped chunk.
+      fs.chmodSync(path.join(staticChunks, 'b.js'), 0o644);
+      writeChunks();
+      uploadedNames.length = 0;
+      const wrappedFail = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true },
+      );
+      await assert.rejects(
+        () => wrappedFail.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir }),
+        /1 source map skipped/,
+      );
+      uploadedNames.sort();
+      assert.deepEqual(uploadedNames, [
+        '~/_next/static/chunks/a.js.map',
+        '~/_next/static/chunks/z.js.map',
+      ]);
+    } finally {
+      try {
+        fs.chmodSync(path.join(staticChunks, 'b.js'), 0o644);
+      } catch {
+        // Best-effort permission restore before cleanup.
+      }
+      console.warn = origWarn;
+      console.log = origLog;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns right after debug-ID injection when uploadSourceMaps is false, without upload-limit warnings', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticChunks = path.join(appDir, '.next', 'static', 'chunks');
+    fs.mkdirSync(staticChunks, { recursive: true });
+    const jsPath = path.join(staticChunks, 'nonascii.js');
+    const mapPath = path.join(staticChunks, 'nonascii.js.map');
+    fs.writeFileSync(jsPath, 'console.log(1);\n//# sourceMappingURL=nonascii.js.map\n');
+    // Valid JSON map that fails upload limit validation (non-ASCII character in mappings).
+    fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA\u00ff' }));
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const wrapped = withCronitorConfig(
+        { productionBrowserSourceMaps: true },
+        { uploadSourceMaps: false, failOnError: true },
+      );
+      await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.match(fs.readFileSync(jsPath, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+      const mapAfter = JSON.parse(fs.readFileSync(mapPath, 'utf8')) as { debugId?: string };
+      assert.match(mapAfter.debugId ?? '', /^[0-9a-f-]{36}$/);
+      assert.deepEqual(warnings, [], 'no upload-limit warnings when uploadSourceMaps is false');
+    } finally {
+      console.warn = origWarn;
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts chunks starting with ".." inside staticDir and trims or falls back apiUrl', async () => {
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const staticDir = path.join(appDir, '.next', 'static');
+    fs.mkdirSync(staticDir, { recursive: true });
+    const dotJs = path.join(staticDir, '..foo.js');
+    const dotMap = path.join(staticDir, '..foo.js.map');
+    fs.writeFileSync(dotJs, 'console.log(1);\n//# sourceMappingURL=..foo.js.map\n');
+    fs.writeFileSync(dotMap, JSON.stringify({ version: 3, sources: ['foo.ts'], names: [], mappings: 'AAAA' }));
+
+    const uploadedNames: string[] = [];
+    const srv = await startMockServer((req, body, res) => {
+      for (const p of parseMultipart(body, req.headers['content-type'] || '')) {
+        if (p.field === 'name') uploadedNames.push(p.data.toString('utf8'));
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+
+    const origFetch = globalThis.fetch;
+    try {
+      // Trimmed apiUrl uploads ..foo.js.map cleanly to the local server.
+      const wrappedTrimmed = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: `  ${srv.url}/  `, failOnError: true, silent: true },
+      );
+      await wrappedTrimmed.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(uploadedNames, ['~/_next/static/..foo.js.map']);
+      assert.match(fs.readFileSync(dotJs, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
+
+      // Whitespace-only apiUrl falls back to https://cronitor.io (captured via mocked fetch).
+      fs.writeFileSync(dotJs, 'console.log(2);\n//# sourceMappingURL=..foo.js.map\n');
+      fs.writeFileSync(dotMap, JSON.stringify({ version: 3, sources: ['foo.ts'], names: [], mappings: 'AAAA' }));
+      const fetchedUrls: string[] = [];
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        fetchedUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+        return new Response('{"data":[]}', { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch;
+
+      const wrappedBlank = withCronitorConfig(
+        {},
+        { appKey: APP_KEY, apiKey: API_KEY, apiUrl: '   \t\n ', failOnError: true, silent: true },
+      );
+      await wrappedBlank.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+      assert.deepEqual(fetchedUrls, [`https://cronitor.io/api/error-apps/${APP_KEY}/sourcemaps`]);
+    } finally {
+      globalThis.fetch = origFetch;
+      await srv.close();
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
     }
   });
 

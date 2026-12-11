@@ -198,7 +198,7 @@ function shiftSourceMap(mapObj: Record<string, unknown>, insertLineIndex: number
 
 function isInsideDir(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function pathExistsLstat(filePath: string): boolean {

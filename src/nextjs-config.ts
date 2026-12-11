@@ -210,19 +210,55 @@ function detectNextVersionFromDir(baseDir: string): ParsedVersion | null {
   return null;
 }
 
-function detectNextVersion(cwd: string): ParsedVersion | null {
-  const fromArgv = detectNextVersionFromArgv();
-  if (fromArgv) return fromArgv;
+type HookMode = 'after-compile' | 'webpack' | 'both' | 'unknown';
 
-  const fromCwd = detectNextVersionFromDir(cwd);
-  if (fromCwd) return fromCwd;
+function getConfigProjectDirs(
+  userConfig: NextConfigObjectLike,
+  configContext?: { dir?: unknown; [key: string]: unknown },
+): string[] {
+  const dirs: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === 'string' && value.trim()) {
+      dirs.push(value.trim());
+    }
+  };
+  add(configContext?.dir);
+  add(userConfig.turbopack?.root);
+  add(userConfig.experimental?.turbo?.root);
+  add(userConfig.outputFileTracingRoot);
+  add(userConfig.experimental?.outputFileTracingRoot);
+  return dirs;
+}
+
+function detectNextVersionCandidates(cwd: string, projectDirs: readonly string[]): ParsedVersion[] {
+  const fromArgv = detectNextVersionFromArgv();
+  if (fromArgv) {
+    return [fromArgv];
+  }
+
+  const dirsToCheck = new Set<string>();
+  for (const dir of projectDirs) {
+    dirsToCheck.add(path.resolve(cwd, dir));
+  }
+  dirsToCheck.add(path.resolve(cwd));
 
   const moduleFile = getModuleFilePath();
   if (moduleFile) {
-    return detectNextVersionFromDir(path.dirname(moduleFile));
+    dirsToCheck.add(path.resolve(path.dirname(moduleFile)));
   }
 
-  return null;
+  const versions: ParsedVersion[] = [];
+  const seen = new Set<string>();
+  for (const dir of dirsToCheck) {
+    const parsed = detectNextVersionFromDir(dir);
+    if (!parsed) continue;
+    const key = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      versions.push(parsed);
+    }
+  }
+  return versions;
 }
 
 function supportsRunAfterProductionCompile(version: ParsedVersion | null): boolean {
@@ -230,9 +266,33 @@ function supportsRunAfterProductionCompile(version: ParsedVersion | null): boole
   return version.major > 15 || (version.major === 15 && version.minor >= 4);
 }
 
+function selectHookMode(versions: readonly ParsedVersion[], hasUserRunAfter: boolean): HookMode {
+  if (versions.length === 0) {
+    return hasUserRunAfter ? 'after-compile' : 'unknown';
+  }
+  const anyAfterCompile = hasUserRunAfter || versions.some((v) => supportsRunAfterProductionCompile(v));
+  const anyWebpack = versions.some((v) => !supportsRunAfterProductionCompile(v));
+  if (anyAfterCompile && anyWebpack) return 'both';
+  return anyAfterCompile ? 'after-compile' : 'webpack';
+}
+
+function getRunGuardKey(staticDir: string): string {
+  const resolved = path.resolve(staticDir);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const parent = path.dirname(resolved);
+    try {
+      return path.join(fs.realpathSync(parent), path.basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
 function isInsideDir(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function toPosixPath(p: string): string {
@@ -312,7 +372,13 @@ function extractTrailingSourceMappingUrl(jsContent: string): string | null {
 }
 
 function resolveSafeMapPath(jsFile: string, resolvedRoot: string, realRoot: string): ResolveMapResult {
-  const jsContent = fs.readFileSync(jsFile, 'utf8');
+  let jsContent: string;
+  try {
+    jsContent = fs.readFileSync(jsFile, 'utf8');
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { status: 'skipped', reason: `could not read JS file (${detail}).` };
+  }
   const rawTarget = extractTrailingSourceMappingUrl(jsContent);
   if (rawTarget !== null) {
     if (rawTarget.startsWith('data:') || /^https?:\/\//i.test(rawTarget)) {
@@ -806,6 +872,10 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
       safeJsFiles.length > 0
         ? injectDebugIds({ files: safeJsFiles, mapFiles: safeMapFiles, rootDir: realStaticDir })
         : [];
+    if (!shouldUpload) {
+      return;
+    }
+
     const injectedFiles = new Set(injected.map((item) => path.resolve(item.file)));
     for (const jsFile of safeJsFiles) {
       if (!injectedFiles.has(path.resolve(jsFile))) {
@@ -892,10 +962,6 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
       });
     }
 
-    if (!shouldUpload) {
-      return;
-    }
-
     const batches = buildBatches(uploadItems);
 
     if (dryRun) {
@@ -942,7 +1008,8 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
       return;
     }
 
-    const baseUrl = sanitizeUrl(options.apiUrl || DEFAULT_API_URL);
+    const rawApiUrl = typeof options.apiUrl === 'string' ? options.apiUrl.trim() : '';
+    const baseUrl = sanitizeUrl(rawApiUrl || DEFAULT_API_URL);
     const endpoint = `${baseUrl}/api/error-apps/${appKey}/sourcemaps`;
     const authHeader = `Basic ${Buffer.from(`${trimmedApiKey}:`).toString('base64')}`;
     const timeoutMs =
@@ -998,13 +1065,17 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
 function applyCronitorConfig(
   userConfig: NextConfigObjectLike,
   options: CronitorConfigOptions,
+  configContext?: { dir?: unknown; [key: string]: unknown },
 ): NextConfigObjectLike {
-  const nextVersion = detectNextVersion(process.cwd());
-  const useAfterCompile =
-    supportsRunAfterProductionCompile(nextVersion) ||
-    typeof userConfig.compiler?.runAfterProductionCompile === 'function';
+  const cwd = process.cwd();
+  const projectDirs = getConfigProjectDirs(userConfig, configContext);
+  const candidates = detectNextVersionCandidates(cwd, projectDirs);
+  const hookMode = selectHookMode(
+    candidates,
+    typeof userConfig.compiler?.runAfterProductionCompile === 'function',
+  );
 
-  if (!useAfterCompile && nextVersion === null) {
+  if (hookMode === 'unknown') {
     const msg = `${LOG_PREFIX} could not detect Next.js version; skipping source map upload setup.`;
     if (options.failOnError === true) {
       throw new Error(msg);
@@ -1023,8 +1094,15 @@ function applyCronitorConfig(
 
   let warnedSourceMapsFalse = false;
   let warnedMissingKey = false;
+  const handledStaticDirs = hookMode === 'both' ? new Set<string>() : null;
 
-  const runForDistDir = async (distDir: string, projectDir: string): Promise<void> => {
+  const runForStaticDir = async (staticDir: string): Promise<void> => {
+    if (handledStaticDirs) {
+      const key = getRunGuardKey(staticDir);
+      if (handledStaticDirs.has(key)) return;
+      handledStaticDirs.add(key);
+    }
+
     if (userSourceMaps === false) {
       if (!warnedSourceMapsFalse) {
         warnedSourceMapsFalse = true;
@@ -1032,11 +1110,6 @@ function applyCronitorConfig(
       }
       return;
     }
-
-    const resolvedDistDir = path.isAbsolute(distDir)
-      ? distDir
-      : path.resolve(projectDir || process.cwd(), distDir || userConfig.distDir || '.next');
-    const staticDir = path.join(resolvedDistDir, 'static');
 
     await runPostBuild({
       staticDir,
@@ -1055,7 +1128,7 @@ function applyCronitorConfig(
     });
   };
 
-  if (useAfterCompile) {
+  if (hookMode === 'after-compile' || hookMode === 'both') {
     const userRunAfter = userConfig.compiler?.runAfterProductionCompile;
     result.compiler = {
       ...userConfig.compiler,
@@ -1063,13 +1136,17 @@ function applyCronitorConfig(
         if (typeof userRunAfter === 'function') {
           await userRunAfter(metadata);
         }
-        await runForDistDir(
-          metadata?.distDir || userConfig.distDir || '.next',
-          metadata?.projectDir || process.cwd(),
-        );
+        const distDir = metadata?.distDir || userConfig.distDir || '.next';
+        const projectDir = metadata?.projectDir || process.cwd();
+        const resolvedDistDir = path.isAbsolute(distDir)
+          ? distDir
+          : path.resolve(projectDir, distDir);
+        await runForStaticDir(path.join(resolvedDistDir, 'static'));
       },
     };
-  } else {
+  }
+
+  if (hookMode === 'webpack' || hookMode === 'both') {
     const userWebpack = userConfig.webpack;
     result.webpack = (webpackConfig: WebpackConfigLike, ctx: WebpackContextLike) => {
       const config = typeof userWebpack === 'function' ? userWebpack(webpackConfig, ctx) : webpackConfig;
@@ -1086,32 +1163,7 @@ function applyCronitorConfig(
                 const distDir = ctx.config?.distDir || userConfig.distDir || '.next';
                 staticDir = path.resolve(ctx.dir || process.cwd(), distDir, 'static');
               }
-
-              if (userSourceMaps === false) {
-                if (!warnedSourceMapsFalse) {
-                  warnedSourceMapsFalse = true;
-                  console.warn(
-                    `${LOG_PREFIX} productionBrowserSourceMaps is set to false; skipping source map upload.`,
-                  );
-                }
-                return;
-              }
-
-              await runPostBuild({
-                staticDir,
-                basePath: userConfig.basePath,
-                assetPrefix: userConfig.assetPrefix,
-                weEnabledSourceMaps,
-                options,
-                warnMissingKeyOnce: () => {
-                  if (!warnedMissingKey && options.silent !== true) {
-                    warnedMissingKey = true;
-                    console.warn(
-                      `${LOG_PREFIX} missing apiKey or appKey; injected debug IDs but skipped source map upload.`,
-                    );
-                  }
-                },
-              });
+              await runForStaticDir(staticDir);
             });
           },
         };
@@ -1142,7 +1194,7 @@ export function withCronitorConfig<T extends NextConfigLike = NextConfigObjectLi
       const resolved = userFn(phase, context);
       const finalize = (cfg: NextConfigObjectLike): NextConfigObjectLike => {
         if (phase !== PHASE_PRODUCTION_BUILD) return cfg;
-        return applyCronitorConfig(cfg, options);
+        return applyCronitorConfig(cfg, options, context);
       };
       if (resolved && typeof resolved.then === 'function') {
         return resolved.then(finalize);

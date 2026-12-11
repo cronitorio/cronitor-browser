@@ -227,6 +227,16 @@ describe('debug IDs', () => {
       });
       assert.equal(overrideResults.length, 0);
       assert.equal(fs.readFileSync(outsideMap, 'utf8'), origOutside, 'outside map stays untouched via mapFiles');
+
+      // A filename starting with ".." inside rootDir is accepted.
+      const dotdotJs = path.join(staticDir, '..foo.js');
+      const dotdotMap = path.join(staticDir, '..foo.js.map');
+      fs.writeFileSync(dotdotJs, 'console.log(2);\n//# sourceMappingURL=..foo.js.map\n', 'utf8');
+      fs.writeFileSync(dotdotMap, JSON.stringify({ version: 3, sources: ['dot.ts'], names: [], mappings: 'AAAA' }), 'utf8');
+      const dotdotResults = injectDebugIds({ files: [dotdotJs], rootDir: staticDir });
+      assert.equal(dotdotResults.length, 1);
+      assert.equal(dotdotResults[0].injected, true);
+      assert.equal(dotdotResults[0].mapFile, dotdotMap);
     } finally {
       console.warn = realWarn;
       fs.rmSync(tmp, { recursive: true, force: true });
