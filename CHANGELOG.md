@@ -1,0 +1,18 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- `cronitor-browser/rum`: real user monitoring for a Cronitor Site. `load()`, `config()` and `track()` send pageviews (page load and History API navigation), Core Web Vitals (LCP and CLS) and custom events. The API and the event payload follow `@cronitorio/cronitor-rum`.
+- `dist/script.js`: the script-tag build with the `window.cronitor('config' | 'track')` queue, for `https://rum.cronitor.io/script.js`. The snippet on existing sites needs no change.
+- The RUM bundle does not include the error SDK. A test holds it to 5 KB minified and gzipped.
+
+### Changed
+
+- RUM does not report errors. `captureError()`, `cronitor('captureError')` and `autoTrackErrors` do nothing. Error tracking is the task of `init()` in `cronitor-browser`, so one error is never reported twice.
+- Web Vitals come from `PerformanceObserver` with no dependency. FID is not sent.
+
+## 0.1.0
+
+- Browser, React and Next.js error capture, and build-time debug IDs.
