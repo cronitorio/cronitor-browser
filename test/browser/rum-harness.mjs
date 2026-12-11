@@ -77,14 +77,16 @@ export async function startRumSink() {
  * the sink as ingestion host. `debug: true` is the default here because the SDK does not
  * collect from an automated browser (`navigator.webdriver`) unless debug mode is on.
  */
-export async function openRum(suite, t, { path = '/rum.html', referer } = {}) {
+export async function openRum(suite, t, { path = '/rum.html', referer, ready = () => Boolean(window.CronitorRum) } = {}) {
   const rum = await startRumSink();
   t.after(() => rum.close());
-  const ctx = await suite.open(t, { path, ready: () => Boolean(window.CronitorRum) });
+  // A page that configures itself (the script-tag snippet) needs the address of the sink.
+  if (typeof path === 'function') path = path(rum);
+  const ctx = await suite.open(t, { path, ready });
   if (referer) {
     // Sets `document.referrer` without a request to that host.
     await ctx.page.goto(ctx.site.url + path, { referer });
-    await ctx.page.waitForFunction(() => Boolean(window.CronitorRum));
+    await ctx.page.waitForFunction(ready);
   }
   return {
     ...ctx,

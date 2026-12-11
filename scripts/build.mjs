@@ -55,6 +55,20 @@ for (const cfg of entries) {
   }
 }
 
+// The script-tag build: one minified classic script, served as https://rum.cronitor.io/script.js.
+// It keeps the browser support of the script it replaces, so the target is lower than es2020.
+await esbuild.build({
+  entryPoints: [path.join(root, 'src/rum-script.ts')],
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2017',
+  sourcemap: false,
+  outfile: path.join(dist, 'script.js'),
+  logLevel: 'warning',
+});
+
 execFileSync(path.join(root, 'node_modules/.bin/tsc'), ['--emitDeclarationOnly'], {
   cwd: root,
   stdio: 'inherit',
@@ -79,6 +93,11 @@ const sizeTargets = [
 ];
 
 console.log('\nBundle sizes (min + gzip):');
+{
+  const buf = fs.readFileSync(path.join(dist, 'script.js'));
+  const gz = zlib.gzipSync(buf, { level: 9 });
+  console.log(`  ${'script.js (RUM script tag)'.padEnd(32)} ${(buf.length / 1024).toFixed(2)} KB min / ${(gz.length / 1024).toFixed(2)} KB gz`);
+}
 for (const [label, entry, ext] of sizeTargets) {
   const res = await esbuild.build({
     entryPoints: [path.join(root, entry)],
