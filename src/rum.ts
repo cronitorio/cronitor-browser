@@ -31,6 +31,10 @@ export interface CronitorRUMEvent {
   page_load_total?: number;
   page_load_transfer_size?: number;
   connection_type?: string;
+  /** A group for custom events. */
+  event_group?: string;
+  /** A number for custom events. */
+  value?: number;
 }
 
 export interface CronitorRUMConfig {
@@ -42,6 +46,12 @@ export interface CronitorRUMConfig {
   debug?: boolean;
   /** When false, no event is sent. Default: true. */
   enabled?: boolean;
+  /**
+   * Changes an event before it is sent, or drops it when the function returns nothing.
+   * Only the fields that the event already has are read from the result, and `client_key`
+   * cannot be changed.
+   */
+  beforeSend?: (event: CronitorRUMEvent) => CronitorRUMEvent | null | undefined;
   /** Sends nothing from localhost and loopback addresses. Default: false. */
   filterLocalhost?: boolean;
   /** Sends nothing when the browser says Do Not Track. Default: false. */
@@ -156,7 +166,27 @@ function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void
     ...pageLoadTimings(eventName),
     ...dimensions,
   };
-  if (shouldCollect(event)) send(event);
+  const result = applyBeforeSend(event);
+  if (result && shouldCollect(result)) send(result);
+}
+
+function applyBeforeSend(event: CronitorRUMEvent): CronitorRUMEvent | undefined {
+  if (!current.beforeSend) return event;
+  let changed: CronitorRUMEvent | null | undefined;
+  try {
+    changed = current.beforeSend({ ...event });
+  } catch (err) {
+    log('beforeSend hook failed, skipping event collection', err, true);
+    return undefined;
+  }
+  if (!changed) {
+    log('beforeSend hook returned no event, skipping event collection');
+    return undefined;
+  }
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(event)) result[key] = (changed as unknown as Record<string, unknown>)[key];
+  result.client_key = event.client_key;
+  return result as unknown as CronitorRUMEvent;
 }
 
 function shouldCollect(event: CronitorRUMEvent): boolean {
