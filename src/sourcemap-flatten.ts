@@ -123,11 +123,39 @@ function addName(ctx: FlattenContext, name: string): number {
   return idx;
 }
 
+interface SectionOffset {
+  line: number;
+  col: number;
+}
+
+function isAtOrPast(line: number, col: number, limit: SectionOffset | null): boolean {
+  if (!limit) return false;
+  return line > limit.line || (line === limit.line && col >= limit.col);
+}
+
+function minOffset(a: SectionOffset | null, b: SectionOffset | null): SectionOffset | null {
+  if (!a) return b;
+  if (!b) return a;
+  if (a.line < b.line || (a.line === b.line && a.col <= b.col)) return a;
+  return b;
+}
+
+function pushSegment(ctx: FlattenContext, genLine: number, seg: DecodedSegment): void {
+  let lineArr = ctx.lines.get(genLine);
+  if (!lineArr) {
+    lineArr = [];
+    ctx.lines.set(genLine, lineArr);
+    if (genLine > ctx.maxLine) ctx.maxLine = genLine;
+  }
+  lineArr.push(seg);
+}
+
 function appendFlatLeaf(
   ctx: FlattenContext,
   leaf: Record<string, unknown>,
   offsetLine: number,
   offsetCol: number,
+  endLimit: SectionOffset | null,
 ): void {
   if (leaf.version !== 3) {
     throw new Error('Section source map version must be 3.');
@@ -185,9 +213,6 @@ function appendFlatLeaf(
 
     const genLine = offsetLine + localLine;
     const genCol = localLine === 0 ? localGenCol + offsetCol : localGenCol;
-    if (localLine === 0 && localGenCol === 0) {
-      hasStartOnFirstLine = true;
-    }
 
     let seg: DecodedSegment;
     if (pos >= len || mappings.charCodeAt(pos) === 44 || mappings.charCodeAt(pos) === 59) {
@@ -237,24 +262,26 @@ function appendFlatLeaf(
       pos++;
     }
 
-    let lineArr = ctx.lines.get(genLine);
-    if (!lineArr) {
-      lineArr = [];
-      ctx.lines.set(genLine, lineArr);
-      if (genLine > ctx.maxLine) ctx.maxLine = genLine;
+    if (isAtOrPast(genLine, genCol, endLimit)) {
+      continue;
     }
-    lineArr.push(seg);
+
+    if (localLine === 0 && localGenCol === 0) {
+      hasStartOnFirstLine = true;
+    }
+    pushSegment(ctx, genLine, seg);
   }
 
   // Terminate an earlier section's mapping on the same line when this mid-line section starts unmapped.
-  if (offsetCol > 0 && !hasStartOnFirstLine) {
-    let lineArr = ctx.lines.get(offsetLine);
-    if (!lineArr) {
-      lineArr = [];
-      ctx.lines.set(offsetLine, lineArr);
-      if (offsetLine > ctx.maxLine) ctx.maxLine = offsetLine;
-    }
-    lineArr.push({ genCol: offsetCol, mapped: false, sourceIdx: -1, origLine: -1, origCol: -1, nameIdx: -1 });
+  if (offsetCol > 0 && !hasStartOnFirstLine && !isAtOrPast(offsetLine, offsetCol, endLimit)) {
+    pushSegment(ctx, offsetLine, {
+      genCol: offsetCol,
+      mapped: false,
+      sourceIdx: -1,
+      origLine: -1,
+      origCol: -1,
+      nameIdx: -1,
+    });
   }
 }
 
@@ -263,16 +290,18 @@ function collectSections(
   mapObj: Record<string, unknown>,
   baseLine: number,
   baseCol: number,
+  endLimit: SectionOffset | null,
 ): void {
   if (mapObj.version !== 3) {
     throw new Error('Section source map version must be 3.');
   }
   const sections = mapObj.sections;
   if (!Array.isArray(sections)) {
-    appendFlatLeaf(ctx, mapObj, baseLine, baseCol);
+    appendFlatLeaf(ctx, mapObj, baseLine, baseCol, endLimit);
     return;
   }
 
+  const parsedSections: Array<{ map: Record<string, unknown>; start: SectionOffset }> = [];
   for (const rawSection of sections) {
     if (!rawSection || typeof rawSection !== 'object') {
       throw new Error('Indexed source map contains an invalid section.');
@@ -298,9 +327,36 @@ function collectSections(
       throw new Error('Indexed source map section has an invalid offset.');
     }
 
-    const nextLine = baseLine + offset.line;
-    const nextCol = offset.line === 0 ? baseCol + offset.column : offset.column;
-    collectSections(ctx, section.map as Record<string, unknown>, nextLine, nextCol);
+    const startLine = baseLine + offset.line;
+    const startCol = offset.line === 0 ? baseCol + offset.column : offset.column;
+    parsedSections.push({
+      map: section.map as Record<string, unknown>,
+      start: { line: startLine, col: startCol },
+    });
+  }
+
+  if (
+    baseCol > 0 &&
+    !isAtOrPast(baseLine, baseCol, endLimit) &&
+    (parsedSections.length === 0 ||
+      parsedSections[0].start.line > baseLine ||
+      parsedSections[0].start.col > baseCol)
+  ) {
+    pushSegment(ctx, baseLine, {
+      genCol: baseCol,
+      mapped: false,
+      sourceIdx: -1,
+      origLine: -1,
+      origCol: -1,
+      nameIdx: -1,
+    });
+  }
+
+  for (let i = 0; i < parsedSections.length; i++) {
+    const cur = parsedSections[i];
+    const nextStart = i + 1 < parsedSections.length ? parsedSections[i + 1].start : null;
+    const childLimit = minOffset(endLimit, nextStart);
+    collectSections(ctx, cur.map, cur.start.line, cur.start.col, childLimit);
   }
 }
 
@@ -389,7 +445,7 @@ export function flattenSourceMap(raw: Record<string, unknown>): FlattenResult {
   };
 
   try {
-    collectSections(ctx, raw, 0, 0);
+    collectSections(ctx, raw, 0, 0, null);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }

@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { injectDebugIds } from './debug-ids.js';
-import { flattenSourceMap } from './sourcemap-flatten.js';
+import { flattenSourceMap, type FlatSourceMap } from './sourcemap-flatten.js';
 
 const LOG_PREFIX = '[cronitor-browser]';
 const PHASE_PRODUCTION_BUILD = 'phase-production-build';
@@ -13,16 +14,18 @@ const APP_KEY_RE = /^app_[0-9a-f]{16}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JS_EXT_RE = /\.(?:[cm]?js)$/;
 const SOURCE_MAP_URL_RE = /\/\/[#@][ \t]*sourceMappingURL=([^\r\n]+)/;
-const TRAILING_DEBUG_ID_RE = /^[ \t]*\/\/[#@][ \t]*debugId=([^\s]+)[ \t]*$/;
 const TRAILING_SOURCE_MAP_URL_RE = /^[ \t]*\/\/[#@][ \t]*sourceMappingURL=([^\s]+)[ \t]*$/;
 const MAX_RELEASE_LEN = 255;
+const MAX_NAME_LEN = 512;
 
 const MAX_FILES_PER_BATCH = 50;
 const MAX_BYTES_PER_BATCH = 8 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_COMPRESSED_BYTES = 10 * 1024 * 1024;
+const MAX_SEGMENTS = 1_000_000;
 const MAX_MAPPINGS_CHARS = 6_000_000;
-const JS_TAIL_BYTES = 4096;
+const MAX_SOURCE_LINES = 2_000_000;
+const MAX_SOURCE_CHARS = 32 * 1024 * 1024;
 const MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 200;
 
@@ -35,7 +38,7 @@ export interface CronitorConfigOptions {
   apiUrl?: string;
   /** Release identifier attached to uploaded source maps (at most 255 characters). */
   release?: string;
-  /** Override for the artifact name prefix (default `'~/_next/static'` or `'~/<basePath>/_next/static'`). */
+  /** Override for the artifact name prefix (default `'~/_next/static'`, or `'~/<basePath>/_next/static'` when `assetPrefix` is unset). */
   urlPrefix?: string;
   /** Upload source maps after injecting debug IDs. Defaults to `true`. */
   uploadSourceMaps?: boolean;
@@ -60,8 +63,8 @@ export interface NextCompilerConfigLike {
   runAfterProductionCompile?: (metadata: {
     distDir: string;
     projectDir: string;
-  }) => void | Promise<void>;
-  [key: string]: unknown;
+  }) => any;
+  [key: string]: any;
 }
 
 export interface WebpackContextLike {
@@ -70,18 +73,18 @@ export interface WebpackContextLike {
   dir?: string;
   config?: {
     distDir?: string;
-    [key: string]: unknown;
+    [key: string]: any;
   };
-  [key: string]: unknown;
+  [key: string]: any;
 }
 
 export interface WebpackCompilerLike {
   options?: {
     output?: {
       path?: string;
-      [key: string]: unknown;
+      [key: string]: any;
     };
-    [key: string]: unknown;
+    [key: string]: any;
   };
   hooks: {
     afterEmit: {
@@ -92,24 +95,25 @@ export interface WebpackCompilerLike {
 
 export interface WebpackConfigLike {
   plugins?: Array<{ apply?: (compiler: WebpackCompilerLike) => void } | unknown>;
-  [key: string]: unknown;
+  [key: string]: any;
 }
 
 export interface NextConfigObjectLike {
   distDir?: string;
   basePath?: string;
+  assetPrefix?: string;
   productionBrowserSourceMaps?: boolean;
   compiler?: NextCompilerConfigLike;
-  webpack?: (config: WebpackConfigLike, context: WebpackContextLike) => WebpackConfigLike;
-  [key: string]: unknown;
+  webpack?: ((config: any, context: any) => any) | null;
+  [key: string]: any;
 }
 
-export type NextConfigFunctionLike<T extends NextConfigObjectLike = NextConfigObjectLike> = (
+export type NextConfigFunctionLike<T extends object = NextConfigObjectLike> = (
   phase: string,
-  context: { defaultConfig: T },
+  context: { defaultConfig: any; [key: string]: any },
 ) => T | Promise<T>;
 
-export type NextConfigLike = NextConfigObjectLike | NextConfigFunctionLike<any>;
+export type NextConfigLike = NextConfigObjectLike | ((phase: string, context: any) => any);
 
 interface ParsedVersion {
   major: number;
@@ -117,14 +121,12 @@ interface ParsedVersion {
   patch: number;
 }
 
-interface UploadPair {
+interface UploadItem {
   jsFile: string;
   mapFile: string;
-  jsName: string;
   mapName: string;
   normMapName: string;
   debugId: string;
-  jsBytes: Buffer | null;
   mapBytes: Buffer;
 }
 
@@ -134,24 +136,72 @@ function parseSemver(raw: string): ParsedVersion | null {
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
 }
 
-function detectNextVersion(cwd: string): ParsedVersion | null {
+function readNextPackageVersion(pkgPath: string): ParsedVersion | null {
   try {
-    const req = createRequire(path.join(cwd, 'package.json'));
-    const pkgPath = req.resolve('next/package.json');
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown };
-    if (typeof pkg.version === 'string') return parseSemver(pkg.version);
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: unknown; version?: unknown };
+    if (pkg.name === 'next' && typeof pkg.version === 'string') {
+      return parseSemver(pkg.version);
+    }
   } catch {
-    // Fallback walk for Next.js builds where package.json is not resolvable via createRequire.
-    let dir = path.resolve(cwd);
+    // Ignore unreadable or malformed package.json files.
+  }
+  return null;
+}
+
+function detectNextVersionFromArgv(): ParsedVersion | null {
+  const entry = process.argv[1];
+  if (typeof entry !== 'string' || !entry) return null;
+
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(entry);
+  } catch {
+    resolved = path.resolve(entry);
+  }
+
+  let dir = path.dirname(resolved);
+  while (true) {
+    const candidate = path.join(dir, 'package.json');
+    if (fs.existsSync(candidate)) {
+      const parsed = readNextPackageVersion(candidate);
+      if (parsed) return parsed;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+function getModuleFilePath(): string | null {
+  if (typeof __filename === 'string' && __filename) {
+    return __filename;
+  }
+  const metaUrl = import.meta.url;
+  if (typeof metaUrl === 'string' && metaUrl) {
+    try {
+      return fileURLToPath(metaUrl);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function detectNextVersionFromDir(baseDir: string): ParsedVersion | null {
+  try {
+    const req = createRequire(path.join(baseDir, 'package.json'));
+    const pkgPath = req.resolve('next/package.json');
+    const parsed = readNextPackageVersion(pkgPath);
+    if (parsed) return parsed;
+  } catch {
+    // Fall back to walking ancestor node_modules when package.json resolution fails.
+    let dir = path.resolve(baseDir);
     while (true) {
       const candidate = path.join(dir, 'node_modules', 'next', 'package.json');
       if (fs.existsSync(candidate)) {
-        try {
-          const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8')) as { version?: unknown };
-          if (typeof pkg.version === 'string') return parseSemver(pkg.version);
-        } catch {
-          return null;
-        }
+        const parsed = readNextPackageVersion(candidate);
+        if (parsed) return parsed;
       }
       const parent = path.dirname(dir);
       if (parent === dir) break;
@@ -159,6 +209,19 @@ function detectNextVersion(cwd: string): ParsedVersion | null {
     }
   }
   return null;
+}
+
+function detectNextVersion(cwd: string): ParsedVersion | null {
+  const fromArgv = detectNextVersionFromArgv();
+  if (fromArgv) return fromArgv;
+
+  const moduleFile = getModuleFilePath();
+  if (moduleFile) {
+    const fromModule = detectNextVersionFromDir(path.dirname(moduleFile));
+    if (fromModule) return fromModule;
+  }
+
+  return detectNextVersionFromDir(cwd);
 }
 
 function supportsRunAfterProductionCompile(version: ParsedVersion | null): boolean {
@@ -274,56 +337,6 @@ function stripMapExt(p: string): string {
   return p.toLowerCase().endsWith('.map') ? p.slice(0, -4) : p;
 }
 
-function resolveJsSourceMapTarget(sourceMapUrl: string, jsName: string): string {
-  const smClean = sourceMapUrl.split('?', 1)[0].split('#', 1)[0].replace(/\\/g, '/').trim();
-  const smNoMap = stripMapExt(smClean);
-  const jsNorm = normalizeAssetPath(jsName);
-  const jsDir = path.posix.dirname(jsNorm);
-  if (smClean.includes('://') || smClean.startsWith('/') || smClean.startsWith('~')) {
-    return normalizeAssetPath(smNoMap);
-  }
-  if (jsDir && jsDir !== '.') {
-    return normalizeAssetPath(path.posix.normalize(path.posix.join(jsDir, smNoMap)));
-  }
-  return normalizeAssetPath(smNoMap);
-}
-
-/**
- * Checks whether the JS buffer carries trailing `//# debugId=` and `//# sourceMappingURL=`
- * comments matching Cronitor's server-side parser and resolving to `normMapName`.
- */
-function jsMatchesUploadContract(jsBytes: Buffer, jsName: string, normMapName: string): boolean {
-  const tail = jsBytes.byteLength > JS_TAIL_BYTES ? jsBytes.subarray(jsBytes.byteLength - JS_TAIL_BYTES) : jsBytes;
-  const lines = tail.toString('utf8').split(/\r?\n/);
-  let debugId: string | null = null;
-  let sourceMapUrl: string | null = null;
-
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    const stripped = line.trim();
-    if (!stripped) continue;
-    if (!stripped.startsWith('//')) break;
-    if (debugId === null) {
-      const m = TRAILING_DEBUG_ID_RE.exec(line);
-      if (m) {
-        debugId = m[1];
-        continue;
-      }
-    }
-    if (sourceMapUrl === null) {
-      const m = TRAILING_SOURCE_MAP_URL_RE.exec(line);
-      if (m) {
-        sourceMapUrl = m[1];
-        continue;
-      }
-    }
-  }
-
-  if (!debugId || !UUID_RE.test(debugId) || !sourceMapUrl) return false;
-  const target = resolveJsSourceMapTarget(sourceMapUrl, jsName);
-  return target === normMapName;
-}
-
 function stripSourceMappingUrl(jsContent: string): string {
   const eol = jsContent.includes('\r\n') ? '\r\n' : '\n';
   const hadTrailingNewline = jsContent.endsWith('\n');
@@ -347,12 +360,6 @@ function stripSourceMappingUrl(jsContent: string): string {
       i--;
       continue;
     }
-    // Handle a trailing sourceMappingURL appended directly after code on the final statement line.
-    const inlineReplaced = lines[i].replace(/[ \t]*\/\/[#@][ \t]*sourceMappingURL=[^\s'"]+[ \t]*$/, '');
-    if (inlineReplaced !== lines[i]) {
-      lines[i] = inlineReplaced;
-      changed = true;
-    }
     break;
   }
 
@@ -362,9 +369,89 @@ function stripSourceMappingUrl(jsContent: string): string {
   return out;
 }
 
-function buildNamePrefix(basePath: string | undefined, urlPrefix: string | undefined): string {
+function countJsLineBreaks(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 10) {
+      count++;
+    } else if (ch === 13) {
+      count++;
+      if (i + 1 < text.length && text.charCodeAt(i + 1) === 10) i++;
+    } else if (ch === 0x2028 || ch === 0x2029) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function validateFlatSourceMapLimits(flatMap: FlatSourceMap): string | null {
+  const mappings = flatMap.mappings;
+  if (mappings.length > MAX_MAPPINGS_CHARS) {
+    return `mappings exceed ${MAX_MAPPINGS_CHARS} characters.`;
+  }
+
+  if (Array.isArray(flatMap.sourcesContent)) {
+    let totalSourceChars = 0;
+    let totalSourceLines = 0;
+    for (const content of flatMap.sourcesContent) {
+      if (typeof content !== 'string') continue;
+      totalSourceChars += content.length;
+      if (totalSourceChars > MAX_SOURCE_CHARS) {
+        return `sourcesContent exceeds ${MAX_SOURCE_CHARS} character limit.`;
+      }
+      totalSourceLines += countJsLineBreaks(content);
+      if (totalSourceLines > MAX_SOURCE_LINES) {
+        return `sourcesContent exceeds ${MAX_SOURCE_LINES} line break limit.`;
+      }
+    }
+  }
+
+  let lineCount = 0;
+  let segmentCount = 0;
+  let pos = 0;
+  const len = mappings.length;
+  while (pos < len) {
+    const ch = mappings.charCodeAt(pos);
+    if (ch === 59) {
+      lineCount++;
+      if (lineCount + segmentCount > MAX_SEGMENTS) {
+        return `mappings exceed ${MAX_SEGMENTS} lines and segments.`;
+      }
+      pos++;
+      continue;
+    }
+    if (ch === 44) {
+      pos++;
+      continue;
+    }
+    segmentCount++;
+    if (lineCount + segmentCount > MAX_SEGMENTS) {
+      return `mappings exceed ${MAX_SEGMENTS} lines and segments.`;
+    }
+    while (pos < len) {
+      const c = mappings.charCodeAt(pos);
+      if (c === 44 || c === 59) break;
+      if (c >= 128) {
+        return 'mappings contain a non-ASCII character.';
+      }
+      pos++;
+    }
+  }
+
+  return null;
+}
+
+function buildNamePrefix(
+  basePath: string | undefined,
+  assetPrefix: string | undefined,
+  urlPrefix: string | undefined,
+): string {
   if (urlPrefix !== undefined) {
     return urlPrefix.replace(/\/+$/, '');
+  }
+  if (typeof assetPrefix === 'string' && assetPrefix.trim() !== '') {
+    return '~/_next/static';
   }
   const cleanBase = typeof basePath === 'string' ? basePath.replace(/^\/+|\/+$/g, '') : '';
   return cleanBase ? `~/${cleanBase}/_next/static` : '~/_next/static';
@@ -378,9 +465,13 @@ function sanitizeText(text: string, apiKey: string | undefined): string {
   let out = text;
   if (apiKey) {
     out = out.split(apiKey).join('[REDACTED]');
-    const encoded = Buffer.from(`${apiKey}:`).toString('base64');
-    if (encoded) {
-      out = out.split(encoded).join('[REDACTED]');
+    const basicEncoded = Buffer.from(`${apiKey}:`).toString('base64');
+    if (basicEncoded) {
+      out = out.split(basicEncoded).join('[REDACTED]');
+    }
+    const rawEncoded = Buffer.from(apiKey).toString('base64');
+    if (rawEncoded) {
+      out = out.split(rawEncoded).join('[REDACTED]');
     }
   }
   out = out.replace(/Basic\s+[A-Za-z0-9+/=]+/gi, 'Basic [REDACTED]');
@@ -399,40 +490,36 @@ function sanitizeUrl(rawUrl: string): string {
   }
 }
 
-function buildBatches(pairs: UploadPair[]): UploadPair[][] {
-  const batches: UploadPair[][] = [];
-  let current: UploadPair[] = [];
-  let currentFiles = 0;
+function buildBatches(items: UploadItem[]): UploadItem[][] {
+  const batches: UploadItem[][] = [];
+  let current: UploadItem[] = [];
   let currentBytes = 0;
   let seenDebugIds = new Set<string>();
   let seenNormNames = new Set<string>();
 
-  for (const pair of pairs) {
-    const pairFiles = pair.jsBytes ? 2 : 1;
-    const pairBytes = pair.mapBytes.byteLength + (pair.jsBytes ? pair.jsBytes.byteLength : 0);
+  for (const item of items) {
+    const itemBytes = item.mapBytes.byteLength;
     const conflict =
-      seenDebugIds.has(pair.debugId) ||
-      (pair.normMapName !== '' && seenNormNames.has(pair.normMapName));
+      seenDebugIds.has(item.debugId) ||
+      (item.normMapName !== '' && seenNormNames.has(item.normMapName));
 
     if (
       current.length > 0 &&
-      (currentFiles + pairFiles > MAX_FILES_PER_BATCH ||
-        currentBytes + pairBytes > MAX_BYTES_PER_BATCH ||
+      (current.length + 1 > MAX_FILES_PER_BATCH ||
+        currentBytes + itemBytes > MAX_BYTES_PER_BATCH ||
         conflict)
     ) {
       batches.push(current);
       current = [];
-      currentFiles = 0;
       currentBytes = 0;
       seenDebugIds = new Set();
       seenNormNames = new Set();
     }
 
-    current.push(pair);
-    currentFiles += pairFiles;
-    currentBytes += pairBytes;
-    seenDebugIds.add(pair.debugId);
-    if (pair.normMapName) seenNormNames.add(pair.normMapName);
+    current.push(item);
+    currentBytes += itemBytes;
+    seenDebugIds.add(item.debugId);
+    if (item.normMapName) seenNormNames.add(item.normMapName);
   }
 
   if (current.length > 0) {
@@ -450,7 +537,7 @@ function isRetryableStatus(status: number): boolean {
 }
 
 async function uploadBatch(
-  batch: UploadPair[],
+  batch: UploadItem[],
   endpoint: string,
   authHeader: string,
   apiKey: string,
@@ -468,55 +555,68 @@ async function uploadBatch(
     if (release) {
       formData.append('release', release);
     }
-    for (const pair of batch) {
-      const mapBlob = new Blob([new Uint8Array(pair.mapBytes)], { type: 'application/json' });
-      formData.append('file', mapBlob, path.basename(pair.mapFile));
-      formData.append('name', pair.mapName);
-
-      if (pair.jsBytes) {
-        const jsBlob = new Blob([new Uint8Array(pair.jsBytes)], { type: 'application/javascript' });
-        formData.append('file', jsBlob, path.basename(pair.jsFile));
-        formData.append('name', pair.jsName);
-      }
+    for (const item of batch) {
+      const mapBlob = new Blob([new Uint8Array(item.mapBytes)], { type: 'application/json' });
+      formData.append('file', mapBlob, `${path.basename(item.jsFile)}.map`);
+      formData.append('name', item.mapName);
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
+    let timedOut = false;
+    let nonRetryable = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new Error(`request timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+    timeoutPromise.catch(() => {});
+
     try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: authHeader },
-        body: formData,
-        signal: controller.signal,
-      });
+      const response = await Promise.race([
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { Authorization: authHeader },
+          body: formData,
+          signal: controller.signal,
+        }),
+        timeoutPromise,
+      ]);
+
+      if (response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
+
+      let text = '';
+      try {
+        text = await Promise.race([response.text(), timeoutPromise]);
+      } catch (err) {
+        if (timedOut || controller.signal.aborted) {
+          void response.body?.cancel().catch(() => {});
+          throw err;
+        }
+        // Ignore non-timeout body read errors so the HTTP status error is reported.
+      }
+
+      const detail = text ? `: ${sanitizeText(text, apiKey).slice(0, 300)}` : '';
+      lastError = new Error(`source map upload returned HTTP ${response.status}${detail}`);
+      if (!isRetryableStatus(response.status)) {
+        nonRetryable = true;
+        throw lastError;
+      }
     } catch (err) {
-      clearTimeout(timer);
+      if (nonRetryable) {
+        throw err;
+      }
       const rawMsg = err instanceof Error ? err.message : String(err);
-      const msg =
-        err instanceof Error && err.name === 'AbortError'
-          ? `request timed out after ${timeoutMs}ms`
-          : sanitizeText(rawMsg, apiKey);
+      const isTimeout = timedOut || (err instanceof Error && err.name === 'AbortError');
+      const msg = isTimeout ? `request timed out after ${timeoutMs}ms` : sanitizeText(rawMsg, apiKey);
       lastError = new Error(`source map upload failed: ${msg}`);
-      continue;
-    }
-    clearTimeout(timer);
-
-    if (response.ok) {
-      return;
-    }
-
-    let detail = '';
-    try {
-      const text = await response.text();
-      if (text) detail = `: ${sanitizeText(text.slice(0, 300), apiKey)}`;
-    } catch {
-      // Ignore response body read error.
-    }
-
-    lastError = new Error(`source map upload returned HTTP ${response.status}${detail}`);
-    if (!isRetryableStatus(response.status)) {
-      throw lastError;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -559,16 +659,29 @@ function cleanupSourceMaps(
   }
 }
 
+function formatUploadIssueSummary(failedCount: number, skippedCount: number, detail: string | null): string {
+  const parts: string[] = [];
+  if (failedCount > 0) {
+    parts.push(`${failedCount} source map${failedCount === 1 ? '' : 's'} failed to upload`);
+  }
+  if (skippedCount > 0) {
+    parts.push(`${skippedCount} source map${skippedCount === 1 ? '' : 's'} skipped`);
+  }
+  const summary = parts.join(' and ');
+  return detail ? `${summary} (${detail})` : `${summary}.`;
+}
+
 interface PostBuildContext {
   staticDir: string;
   basePath: string | undefined;
+  assetPrefix: string | undefined;
   weEnabledSourceMaps: boolean;
   options: CronitorConfigOptions;
   warnMissingKeyOnce: () => void;
 }
 
 async function runPostBuild(ctx: PostBuildContext): Promise<void> {
-  const { staticDir, basePath, weEnabledSourceMaps, options } = ctx;
+  const { staticDir, basePath, assetPrefix, weEnabledSourceMaps, options } = ctx;
   const silent = options.silent === true;
   const failOnError = options.failOnError === true;
   const dryRun = options.dryRun === true;
@@ -606,8 +719,16 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
   }
 
   const injected = safeJsFiles.length > 0 ? injectDebugIds({ files: safeJsFiles }) : [];
-  const prefix = buildNamePrefix(basePath, options.urlPrefix);
-  const uploadPairs: UploadPair[] = [];
+  const injectedFiles = new Set(injected.map((item) => path.resolve(item.file)));
+  let skippedCount = 0;
+  for (const jsFile of safeJsFiles) {
+    if (!injectedFiles.has(path.resolve(jsFile))) {
+      skippedCount++;
+    }
+  }
+
+  const prefix = buildNamePrefix(basePath, assetPrefix, options.urlPrefix);
+  const uploadItems: UploadItem[] = [];
 
   for (const item of injected) {
     if (!safeRealpath(item.file, realStaticDir) || !safeRealpath(item.mapFile, realStaticDir)) {
@@ -619,6 +740,7 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
       rawMap = JSON.parse(fs.readFileSync(item.mapFile, 'utf8')) as Record<string, unknown>;
     } catch {
       warn(`skipping ${path.basename(item.mapFile)}: source map is not valid JSON.`);
+      skippedCount++;
       continue;
     }
 
@@ -629,6 +751,8 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
           ? rawMap.debug_id
           : '';
     if (!UUID_RE.test(rawDebugId)) {
+      warn(`skipping ${path.basename(item.mapFile)}: missing a valid debugId.`);
+      skippedCount++;
       continue;
     }
     const debugId = rawDebugId.toLowerCase();
@@ -636,12 +760,15 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
     const flattened = flattenSourceMap(rawMap);
     if (!flattened.ok) {
       warn(`skipping ${path.basename(item.mapFile)}: ${flattened.reason}`);
+      skippedCount++;
       continue;
     }
 
     const flatMap = flattened.map;
-    if (flatMap.mappings.length > MAX_MAPPINGS_CHARS) {
-      warn(`skipping ${path.basename(item.mapFile)}: mappings exceed ${MAX_MAPPINGS_CHARS} characters.`);
+    const limitError = validateFlatSourceMapLimits(flatMap);
+    if (limitError) {
+      warn(`skipping ${path.basename(item.mapFile)}: ${limitError}`);
+      skippedCount++;
       continue;
     }
 
@@ -651,55 +778,51 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
 
     if (mapBytes.byteLength > MAX_UNCOMPRESSED_BYTES) {
       warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_UNCOMPRESSED_BYTES} byte uncompressed limit.`);
+      skippedCount++;
       continue;
     }
     if (zlib.gzipSync(mapBytes, { level: 6 }).byteLength > MAX_COMPRESSED_BYTES) {
       warn(`skipping ${path.basename(item.mapFile)}: exceeds ${MAX_COMPRESSED_BYTES} byte compressed limit.`);
+      skippedCount++;
       continue;
     }
 
     const relJs = toPosixPath(path.relative(resolvedStaticDir, item.file));
-    const relMap = toPosixPath(path.relative(resolvedStaticDir, item.mapFile));
-    const jsName = formatArtifactName(prefix, relJs);
-    const mapName = formatArtifactName(prefix, relMap);
+    const mapName = `${formatArtifactName(prefix, relJs)}.map`;
+    if (mapName.length > MAX_NAME_LEN) {
+      warn(`skipping ${path.basename(item.mapFile)}: artifact name exceeds ${MAX_NAME_LEN} characters.`);
+      skippedCount++;
+      continue;
+    }
     const normMapName = stripMapExt(normalizeAssetPath(mapName));
 
-    let jsBytes: Buffer | null = null;
-    try {
-      const candidateJs = fs.readFileSync(item.file);
-      if (candidateJs.byteLength <= MAX_UNCOMPRESSED_BYTES && jsMatchesUploadContract(candidateJs, jsName, normMapName)) {
-        jsBytes = candidateJs;
-      }
-    } catch {
-      jsBytes = null;
-    }
-
-    uploadPairs.push({
+    uploadItems.push({
       jsFile: item.file,
       mapFile: item.mapFile,
-      jsName,
       mapName,
       normMapName,
       debugId,
-      jsBytes,
       mapBytes,
     });
   }
 
-  let uploadSucceeded = false;
+  const uploadedItems: UploadItem[] = [];
 
   try {
     if (!shouldUpload) {
       return;
     }
 
-    const batches = buildBatches(uploadPairs);
+    const batches = buildBatches(uploadItems);
 
     if (dryRun) {
       info(
-        `dry run: would upload ${uploadPairs.length} source map${uploadPairs.length === 1 ? '' : 's'} ` +
+        `dry run: would upload ${uploadItems.length} source map${uploadItems.length === 1 ? '' : 's'} ` +
           `(${batches.length} request${batches.length === 1 ? '' : 's'})`,
       );
+      if (skippedCount > 0) {
+        handleError(formatUploadIssueSummary(0, skippedCount, null));
+      }
       return;
     }
 
@@ -729,8 +852,11 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
     }
 
     if (batches.length === 0) {
-      info('no source maps found to upload.');
-      uploadSucceeded = true;
+      if (skippedCount > 0) {
+        handleError(formatUploadIssueSummary(0, skippedCount, null));
+      } else {
+        info('no source maps found to upload.');
+      }
       return;
     }
 
@@ -740,40 +866,69 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
     const timeoutMs =
       typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
 
+    let uploadedBatches = 0;
+    let failedCount = 0;
+    let lastBatchError: string | null = null;
+
     for (const batch of batches) {
-      await uploadBatch(batch, endpoint, authHeader, trimmedApiKey, release, timeoutMs);
+      try {
+        await uploadBatch(batch, endpoint, authHeader, trimmedApiKey, release, timeoutMs);
+        uploadedBatches++;
+        uploadedItems.push(...batch);
+      } catch (err) {
+        failedCount += batch.length;
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        lastBatchError = rawMsg.startsWith(`${LOG_PREFIX} `) ? rawMsg.slice(LOG_PREFIX.length + 1) : rawMsg;
+      }
     }
 
-    uploadSucceeded = true;
-    info(
-      `uploaded ${uploadPairs.length} source map${uploadPairs.length === 1 ? '' : 's'} ` +
-        `(${batches.length} request${batches.length === 1 ? '' : 's'})`,
-    );
+    if (uploadedItems.length > 0) {
+      info(
+        `uploaded ${uploadedItems.length} source map${uploadedItems.length === 1 ? '' : 's'} ` +
+          `(${uploadedBatches} request${uploadedBatches === 1 ? '' : 's'})`,
+      );
+    }
+
+    if (failedCount > 0 || skippedCount > 0) {
+      handleError(formatUploadIssueSummary(failedCount, skippedCount, lastBatchError));
+    }
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     const stripped = rawMsg.startsWith(`${LOG_PREFIX} `) ? rawMsg.slice(LOG_PREFIX.length + 1) : rawMsg;
     handleError(stripped);
   } finally {
-    if (uploadSucceeded && deleteAfter) {
-      if (weEnabledSourceMaps) {
+    if (weEnabledSourceMaps) {
+      if (deleteAfter) {
         cleanupSourceMaps(realStaticDir, allJsFiles, allMapFiles);
-      } else {
-        cleanupSourceMaps(
-          realStaticDir,
-          uploadPairs.map((p) => p.jsFile),
-          uploadPairs.map((p) => p.mapFile),
-        );
       }
-    } else if (!uploadSucceeded && weEnabledSourceMaps && options.deleteSourceMapsAfterUpload !== false) {
-      cleanupSourceMaps(realStaticDir, allJsFiles, allMapFiles);
+    } else if (deleteAfter && uploadedItems.length > 0) {
+      cleanupSourceMaps(
+        realStaticDir,
+        uploadedItems.map((p) => p.jsFile),
+        uploadedItems.map((p) => p.mapFile),
+      );
     }
   }
 }
 
-function applyCronitorConfig<T extends NextConfigObjectLike>(
-  userConfig: T,
+function applyCronitorConfig(
+  userConfig: NextConfigObjectLike,
   options: CronitorConfigOptions,
-): T {
+): NextConfigObjectLike {
+  const nextVersion = detectNextVersion(process.cwd());
+  const useAfterCompile =
+    supportsRunAfterProductionCompile(nextVersion) ||
+    typeof userConfig.compiler?.runAfterProductionCompile === 'function';
+
+  if (!useAfterCompile && nextVersion === null) {
+    const msg = `${LOG_PREFIX} could not detect Next.js version; skipping source map upload setup.`;
+    if (options.failOnError === true) {
+      throw new Error(msg);
+    }
+    console.warn(msg);
+    return { ...userConfig };
+  }
+
   const userSourceMaps = userConfig.productionBrowserSourceMaps;
   const weEnabledSourceMaps = userSourceMaps === undefined;
   const result: NextConfigObjectLike = { ...userConfig };
@@ -802,6 +957,7 @@ function applyCronitorConfig<T extends NextConfigObjectLike>(
     await runPostBuild({
       staticDir,
       basePath: userConfig.basePath,
+      assetPrefix: userConfig.assetPrefix,
       weEnabledSourceMaps,
       options,
       warnMissingKeyOnce: () => {
@@ -815,16 +971,11 @@ function applyCronitorConfig<T extends NextConfigObjectLike>(
     });
   };
 
-  const nextVersion = detectNextVersion(process.cwd());
-  const useAfterCompile =
-    supportsRunAfterProductionCompile(nextVersion) ||
-    typeof userConfig.compiler?.runAfterProductionCompile === 'function';
-
   if (useAfterCompile) {
     const userRunAfter = userConfig.compiler?.runAfterProductionCompile;
     result.compiler = {
       ...userConfig.compiler,
-      runAfterProductionCompile: async (metadata) => {
+      runAfterProductionCompile: async (metadata: { distDir: string; projectDir: string }) => {
         if (typeof userRunAfter === 'function') {
           await userRunAfter(metadata);
         }
@@ -836,7 +987,7 @@ function applyCronitorConfig<T extends NextConfigObjectLike>(
     };
   } else {
     const userWebpack = userConfig.webpack;
-    result.webpack = (webpackConfig, ctx) => {
+    result.webpack = (webpackConfig: WebpackConfigLike, ctx: WebpackContextLike) => {
       const config = typeof userWebpack === 'function' ? userWebpack(webpackConfig, ctx) : webpackConfig;
       if (ctx && !ctx.dev && !ctx.isServer) {
         const plugin = {
@@ -865,6 +1016,7 @@ function applyCronitorConfig<T extends NextConfigObjectLike>(
               await runPostBuild({
                 staticDir,
                 basePath: userConfig.basePath,
+                assetPrefix: userConfig.assetPrefix,
                 weEnabledSourceMaps,
                 options,
                 warnMissingKeyOnce: () => {
@@ -885,14 +1037,14 @@ function applyCronitorConfig<T extends NextConfigObjectLike>(
     };
   }
 
-  return result as T;
+  return result;
 }
 
 /**
  * Wraps a Next.js configuration so production builds inject TC39 debug IDs into
  * client bundles and upload their source maps to Cronitor.
  */
-export function withCronitorConfig<T extends NextConfigLike>(
+export function withCronitorConfig<T extends NextConfigLike = NextConfigObjectLike>(
   nextConfig: T = {} as T,
   options: CronitorConfigOptions = {},
 ): T {
@@ -901,15 +1053,15 @@ export function withCronitorConfig<T extends NextConfigLike>(
   }
 
   if (typeof nextConfig === 'function') {
-    const userFn = nextConfig as NextConfigFunctionLike;
-    return ((phase: string, context: { defaultConfig: NextConfigObjectLike }) => {
+    const userFn = nextConfig as (phase: string, context: any) => any;
+    return ((phase: string, context: any) => {
       const resolved = userFn(phase, context);
       const finalize = (cfg: NextConfigObjectLike): NextConfigObjectLike => {
         if (phase !== PHASE_PRODUCTION_BUILD) return cfg;
         return applyCronitorConfig(cfg, options);
       };
-      if (resolved && typeof (resolved as Promise<NextConfigObjectLike>).then === 'function') {
-        return (resolved as Promise<NextConfigObjectLike>).then(finalize);
+      if (resolved && typeof resolved.then === 'function') {
+        return resolved.then(finalize);
       }
       return finalize(resolved as NextConfigObjectLike);
     }) as T;

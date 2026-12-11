@@ -59,6 +59,7 @@ for (const cfg of entries) {
       outfile: path.join(dist, `${cfg.name}.${ext}`),
       define: {
         __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
+        ...(format === 'cjs' ? { 'import.meta.url': '""' } : {}),
       },
       logLevel: 'warning',
     });

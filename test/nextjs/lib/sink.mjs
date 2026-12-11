@@ -20,8 +20,6 @@ function parseEnvelope(raw) {
 const SOURCEMAP_UPLOAD_RE = /^\/api\/error-apps\/(app_[0-9a-f]{16})\/sourcemaps$/;
 const JS_EXT_RE = /\.(?:[cm]?js)$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const JS_DEBUG_ID_RE = /^[ \t]*\/\/[#@][ \t]*debugId=([^\s]+)[ \t]*$/;
-const JS_SOURCE_MAP_URL_RE = /^[ \t]*\/\/[#@][ \t]*sourceMappingURL=([^\s]+)[ \t]*$/;
 
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^\s;]+))/.exec(contentType || '');
@@ -85,6 +83,9 @@ function handleSourcemapUpload(appKey, req, rawBuf) {
 
   const mapParts = parts.filter((p) => !p.isJs);
   const jsParts = parts.filter((p) => p.isJs);
+  if (jsParts.length > 0) {
+    return { status: 400, body: { error: 'Expected source map uploads only (no JS file parts).' }, upload: null };
+  }
   if (mapParts.length === 0) {
     return { status: 400, body: { error: "At least one source map 'file' upload is required." }, upload: null };
   }
@@ -93,7 +94,6 @@ function handleSourcemapUpload(appKey, req, rawBuf) {
   }
 
   const seenDebugIds = new Set();
-  const mapNorms = new Set();
   const responseData = [];
   for (const mp of mapParts) {
     let parsed;
@@ -116,13 +116,14 @@ function handleSourcemapUpload(appKey, req, rawBuf) {
     }
     const dbg = parsed.debug_id || parsed.debugId || null;
     if (dbg) {
+      if (typeof dbg !== 'string' || !UUID_RE.test(dbg)) {
+        return { status: 400, body: { error: 'Source map debug_id must be a valid UUID.' }, upload: null };
+      }
       if (seenDebugIds.has(dbg)) {
         return { status: 400, body: { error: `Duplicate debug_id '${dbg}' in the same upload.` }, upload: null };
       }
       seenDebugIds.add(dbg);
     }
-    const mapNorm = (mp.name.endsWith('.map') ? mp.name.slice(0, -4) : mp.name).replace(/^~\/+/, '');
-    mapNorms.add(mapNorm);
     responseData.push({
       id: `sm_${responseData.length}`,
       name: mp.name.endsWith('.map') ? mp.name.slice(0, -4) : mp.name,
@@ -130,46 +131,6 @@ function handleSourcemapUpload(appKey, req, rawBuf) {
       debug_id: dbg,
       size: mp.bytes.byteLength,
     });
-  }
-
-  for (const jp of jsParts) {
-    const tail = jp.bytes.subarray(Math.max(0, jp.bytes.byteLength - 4096)).toString('utf8');
-    let debugId = null;
-    let sourceMapUrl = null;
-    const lines = tail.split(/\r?\n/);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const trimmed = lines[i].trim();
-      if (!trimmed) continue;
-      if (!trimmed.startsWith('//')) break;
-      if (!debugId) {
-        const m = JS_DEBUG_ID_RE.exec(lines[i]);
-        if (m) {
-          debugId = m[1];
-          continue;
-        }
-      }
-      if (!sourceMapUrl) {
-        const m = JS_SOURCE_MAP_URL_RE.exec(lines[i]);
-        if (m) {
-          sourceMapUrl = m[1];
-          continue;
-        }
-      }
-    }
-    if (!debugId || !UUID_RE.test(debugId)) {
-      return { status: 400, body: { error: "Uploaded JS file must contain a trailing '//# debugId=<uuid>' comment." }, upload: null };
-    }
-    if (!sourceMapUrl) {
-      return { status: 400, body: { error: "Uploaded JS file must contain a trailing '//# sourceMappingURL=<name>' comment." }, upload: null };
-    }
-    const smNoMap = sourceMapUrl.split('?', 1)[0].split('#', 1)[0].replace(/\.map$/i, '');
-    const jsDir = path.posix.dirname(jp.name.replace(/^~\/+/, ''));
-    const targetNorm = smNoMap.startsWith('/') || smNoMap.startsWith('~')
-      ? smNoMap.replace(/^~?\/+/, '')
-      : path.posix.normalize(path.posix.join(jsDir, smNoMap));
-    if (!mapNorms.has(targetNorm)) {
-      return { status: 400, body: { error: `JS file references '${sourceMapUrl}', which does not match any uploaded source map.` }, upload: null };
-    }
   }
 
   return {

@@ -62,6 +62,7 @@ function verifySourceMapUploads({ appDir, sink }) {
     throw new Error('expected at least one source map upload request during next build');
   }
 
+  const staticDir = path.join(appDir, '.next', 'static');
   const uploadedDebugIds = new Set();
   let totalMaps = 0;
 
@@ -76,25 +77,24 @@ function verifySourceMapUploads({ appDir, sink }) {
       throw new Error(`expected upload release ${RELEASE}, got ${upload.release}`);
     }
 
-    const mapParts = upload.parts.filter((p) => !p.isJs);
-    const jsByMapName = new Map();
-    for (const jp of upload.parts.filter((p) => p.isJs)) {
-      const jsText = jp.bytes.toString('utf8');
-      const smMatch = /\/\/[#@][ \t]*sourceMappingURL=([^\r\n]+)/.exec(jsText);
-      if (smMatch) {
-        const smTarget = smMatch[1].trim().split('?', 1)[0].split('#', 1)[0];
-        const resolvedMapName = smTarget.startsWith('~/')
-          ? smTarget
-          : `~/${path.posix.normalize(path.posix.join(path.posix.dirname(jp.name.replace(/^~\/+/, '')), smTarget))}`;
-        jsByMapName.set(resolvedMapName, { part: jp, text: jsText });
-      }
+    if (upload.parts.some((p) => p.isJs)) {
+      throw new Error('expected maps-only upload, but received a JS file part');
     }
 
-    for (const mp of mapParts) {
+    for (const mp of upload.parts) {
       totalMaps++;
-      if (!mp.name.startsWith('~/_next/static/')) {
-        throw new Error(`uploaded map name must start with ~/_next/static/, got ${mp.name}`);
+      if (!mp.name.startsWith('~/_next/static/') || !mp.name.endsWith('.map')) {
+        throw new Error(`uploaded map name must match ~/_next/static/<chunk>.map, got ${mp.name}`);
       }
+      const relJs = mp.name.slice('~/_next/static/'.length, -'.map'.length);
+      if (!/\.(?:[cm]?js)$/.test(relJs)) {
+        throw new Error(`uploaded map name must correspond to a JS chunk, got ${mp.name}`);
+      }
+      const jsDiskPath = path.join(staticDir, ...relJs.split('/'));
+      if (!isInside(jsDiskPath, staticDir) || !fs.existsSync(jsDiskPath) || !fs.statSync(jsDiskPath).isFile()) {
+        throw new Error(`uploaded map ${mp.name} does not match a real JS chunk under .next/static (${relJs})`);
+      }
+
       const parsed = JSON.parse(mp.bytes.toString('utf8'));
       if ('sections' in parsed) {
         throw new Error(`uploaded map ${mp.name} still contains sections`);
@@ -103,15 +103,11 @@ function verifySourceMapUploads({ appDir, sink }) {
       if (typeof debugId !== 'string' || !UUID_RE.test(debugId)) {
         throw new Error(`uploaded map ${mp.name} is missing a valid debugId`);
       }
-      const pairedJs = jsByMapName.get(mp.name);
-      if (!pairedJs) {
-        throw new Error(`uploaded map ${mp.name} has no paired JS part in the same request`);
-      }
-      if (!pairedJs.part.name.startsWith('~/_next/static/')) {
-        throw new Error(`uploaded JS name must start with ~/_next/static/, got ${pairedJs.part.name}`);
-      }
-      if (!pairedJs.text.includes(`//# debugId=${debugId}`)) {
-        throw new Error(`paired JS ${pairedJs.part.name} does not carry //# debugId=${debugId}`);
+
+      const jsText = fs.readFileSync(jsDiskPath, 'utf8');
+      const debugIdMatch = /(?:^|\n)\/\/#[ \t]*debugId=([0-9a-f-]{36})[ \t]*(?:\r?\n|$)/i.exec(jsText);
+      if (!debugIdMatch || debugIdMatch[1].toLowerCase() !== debugId.toLowerCase()) {
+        throw new Error(`JS chunk ${relJs} does not carry //# debugId=${debugId}`);
       }
       uploadedDebugIds.add(debugId.toLowerCase());
     }
@@ -121,7 +117,7 @@ function verifySourceMapUploads({ appDir, sink }) {
     throw new Error('expected at least one uploaded source map');
   }
 
-  const remainingMaps = findRemainingMaps(path.join(appDir, '.next', 'static'));
+  const remainingMaps = findRemainingMaps(staticDir);
   if (remainingMaps.length > 0) {
     throw new Error(`expected no .map files left under .next/static, found ${remainingMaps.length}: ${remainingMaps[0]}`);
   }
@@ -210,7 +206,19 @@ async function prepareApp({ row, workDir, appDir, npmEnv, reuse }) {
   fs.rmSync(path.join(appDir, 'node_modules', 'cronitor-browser'), { recursive: true, force: true });
   fs.cpSync(path.join(nextjsDir, 'fixture'), appDir, { recursive: true });
   for (const overlay of row.overlays) {
-    fs.cpSync(path.join(nextjsDir, 'overlays', overlay), appDir, { recursive: true });
+    const overlayDir = path.join(nextjsDir, 'overlays', overlay);
+    if (fs.readdirSync(overlayDir).some((entry) => /^next\.config\./.test(entry))) {
+      for (const existing of fs.readdirSync(appDir)) {
+        if (/^next\.config\./.test(existing)) {
+          fs.rmSync(path.join(appDir, existing), { force: true });
+        }
+      }
+    }
+    fs.cpSync(overlayDir, appDir, { recursive: true });
+  }
+  const nextConfigs = fs.readdirSync(appDir).filter((entry) => /^next\.config\./.test(entry));
+  if (nextConfigs.length !== 1) {
+    throw new Error(`expected exactly one next.config.* file in ${appDir}, found: ${nextConfigs.join(', ') || 'none'}`);
   }
   const pkgPath = path.join(appDir, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));

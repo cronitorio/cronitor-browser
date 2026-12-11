@@ -1,14 +1,16 @@
+import type { NextConfig } from 'next';
 import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
 
-/** @type {import('next').NextConfig} */
-const nextConfig = {
+const nextConfig: NextConfig = {
   poweredByHeader: false,
 };
 
-export default withCronitorConfig(nextConfig, {
+const config: NextConfig = withCronitorConfig(nextConfig, {
   appKey: 'app_0123456789abcdef',
   apiKey: '0'.repeat(32),
   apiUrl: process.env.CRONITOR_INGEST_URL,
   release: process.env.NEXT_PUBLIC_RELEASE,
   failOnError: true,
 });
+
+export default config;

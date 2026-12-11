@@ -211,6 +211,54 @@ for (const [specifier, names] of Object.entries(EXPORTS)) {
   }
 }
 
+test('nextjs/config detects next installed beside the package in both ESM and CJS regardless of cwd', () => {
+  const beside = path.join(work, 'beside-next');
+  const unrelatedCwd = path.join(work, 'unrelated-cwd');
+  fs.mkdirSync(path.join(beside, 'node_modules', 'next'), { recursive: true });
+  fs.mkdirSync(unrelatedCwd, { recursive: true });
+  fs.cpSync(
+    path.join(bare, 'node_modules', 'cronitor-browser'),
+    path.join(beside, 'node_modules', 'cronitor-browser'),
+    { recursive: true },
+  );
+  fs.writeFileSync(
+    path.join(beside, 'node_modules', 'next', 'package.json'),
+    JSON.stringify({ name: 'next', version: '16.5.1' }),
+  );
+
+  const esmEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.mjs');
+  const cjsEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.cjs');
+
+  const esmOut = JSON.parse(
+    run(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { withCronitorConfig } from ${JSON.stringify(esmEntry)};` +
+          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+          `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
+      ],
+      unrelatedCwd,
+    ),
+  );
+  assert.deepEqual(esmOut, { maps: true, hasHook: true, hasWebpack: false });
+
+  const cjsOut = JSON.parse(
+    run(
+      process.execPath,
+      [
+        '-e',
+        `const { withCronitorConfig } = require(${JSON.stringify(cjsEntry)});` +
+          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+          `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
+      ],
+      unrelatedCwd,
+    ),
+  );
+  assert.deepEqual(cjsOut, { maps: true, hasHook: true, hasWebpack: false });
+});
+
 test('the require and import builds share one client', () => {
   fs.writeFileSync(
     path.join(bare, 'dual.mjs'),
