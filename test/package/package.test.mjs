@@ -32,7 +32,7 @@ const EXPORTS = {
     'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId', 'parseStack', 'Scope',
     'CronitorClient',
   ],
-  'cronitor-browser/rum': ['load', 'config', 'track'],
+  'cronitor-browser/rum': ['load', 'config', 'track', 'captureError'],
   'cronitor-browser/react': [
     'init', 'ErrorBoundary', 'withErrorBoundary', 'reactErrorHandler', 'captureException', 'captureMessage',
     'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush',

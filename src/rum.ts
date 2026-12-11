@@ -3,7 +3,10 @@
 // a site that only wants analytics does not download the error code.
 //
 // The API and the event payload follow `@cronitorio/cronitor-rum`, so a migration is a
-// change of the import.
+// change of the import. One difference: RUM does not report errors. Use the error SDK
+// (`cronitor-browser`) for that.
+
+import { watchWebVitals } from './rum-vitals.js';
 
 /** One event as the RUM ingest API (`POST {ingestionHost}/api/rum/events`) reads it. */
 export interface CronitorRUMEvent {
@@ -31,6 +34,8 @@ export interface CronitorRUMEvent {
   page_load_total?: number;
   page_load_transfer_size?: number;
   connection_type?: string;
+  web_vital_cls?: number;
+  web_vital_lcp?: number;
   /** A group for custom events. */
   event_group?: string;
   /** A number for custom events. */
@@ -46,6 +51,13 @@ export interface CronitorRUMConfig {
   debug?: boolean;
   /** When false, no event is sent. Default: true. */
   enabled?: boolean;
+  /** Sends LCP and CLS as `WebVital` events. Default: true. */
+  autoTrackCoreWebVitals?: boolean;
+  /**
+   * @deprecated RUM does not report errors. This option does nothing; use `init()` of
+   * `cronitor-browser` for error tracking.
+   */
+  autoTrackErrors?: boolean;
   /**
    * Changes an event before it is sent, or drops it when the function returns nothing.
    * Only the fields that the event already has are read from the result, and `client_key`
@@ -82,6 +94,7 @@ let current: CronitorRUMConfig = defaults();
 let initialPageLoadSent = false;
 let previousPageviewUrl: string | undefined;
 let historyPatched = false;
+let watchingVitals = false;
 
 function defaults(): CronitorRUMConfig {
   return { ingestionHost: 'https://rum.cronitor.io', debug: false, enabled: true, trackMode: 'off' };
@@ -141,11 +154,27 @@ export function config(params: CronitorRUMConfig): void {
   if ((mode === 'pageload' || mode === 'history') && !hadKey && current.clientKey) {
     track('Pageview');
   }
+  if (current.clientKey && current.autoTrackCoreWebVitals !== false && !watchingVitals) {
+    watchingVitals = true;
+    watchWebVitals((name, value) => track('WebVital', { [`web_vital_${name}`]: value }));
+  }
+}
+
+/**
+ * @deprecated RUM does not report errors, and this function does nothing. Use
+ * `captureException()` of `cronitor-browser`.
+ */
+export function captureError(_event?: unknown, _dimensions?: unknown): void {
+  log('captureError() does nothing: RUM does not report errors. Use cronitor-browser for error tracking.');
 }
 
 /** Sends one event after the document has loaded. */
 export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> = {}): void {
   if (typeof window === 'undefined') return;
+  if (eventName === 'Error') {
+    log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.', undefined, true);
+    return;
+  }
   const run = () => setTimeout(() => collect(eventName, dimensions), 0);
   if (document.readyState === 'complete') run();
   else window.addEventListener('load', run, { once: true });
