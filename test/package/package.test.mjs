@@ -121,9 +121,11 @@ test('the tarball holds dist, README, LICENSE and package.json, and nothing else
   const files = packed.files.map((file) => file.path).sort();
 
   const unexpected = files.filter(
-    (file) => !/^(?:package\.json|README\.md|LICENSE|dist\/[\w-]+\.(?:mjs|cjs|d\.ts|d\.cts))$/.test(file),
+    (file) => !/^(?:package\.json|README\.md|LICENSE|dist\/[\w-]+\.(?:mjs|cjs|d\.ts|d\.cts)|dist\/script\.js)$/.test(file),
   );
   assert.deepEqual(unexpected, []);
+  // The script-tag build, the file that rum.cronitor.io/script.js serves.
+  assert.ok(files.includes('dist/script.js'), 'dist/script.js');
   for (const required of ['package.json', 'README.md', 'LICENSE']) assert.ok(files.includes(required), required);
 
   // Every declaration exists for both module systems.
