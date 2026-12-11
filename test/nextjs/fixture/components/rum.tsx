@@ -11,6 +11,8 @@ export function Rum() {
     ingestionHost: process.env.NEXT_PUBLIC_CRONITOR_INGEST_URL,
     includeURLQueryParams: ['case'],
     autoTrackCoreWebVitals: false,
+    // As from an optional prop or variable: the hook keeps its default, 'history'.
+    trackMode: undefined,
     // The runner drives an automated browser, which RUM skips unless debug is on.
     debug: true,
   });

@@ -1,7 +1,6 @@
 // The code behind `cronitor-browser/rum` and the script-tag build (`rum-script.ts`).
 //
-// Real user monitoring: pageviews Web Vitals and custom events for a
-// Cronitor Site. This entry point is separate from the error SDK and must not import it:
+// Real user monitoring: pageviews, Web Vitals and custom events for a Cronitor Site. This entry point is separate from the error SDK and must not import it:
 // a site that only wants analytics does not download the error code.
 //
 // The API and the event payload follow `@cronitorio/cronitor-rum`, so a migration is a

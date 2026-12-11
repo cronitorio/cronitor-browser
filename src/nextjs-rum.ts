@@ -15,7 +15,7 @@ import type { CronitorRUMConfig } from './rum.js';
  */
 export function useCronitor(clientKey: string, config: CronitorRUMConfig = {}): typeof Cronitor {
   useEffect(() => {
-    Cronitor.load(clientKey, { trackMode: 'history', ...config });
+    Cronitor.load(clientKey, { ...config, trackMode: config.trackMode ?? 'history' });
     // Once per mount, as in the package it replaces: a new config object on each render
     // must not start RUM again.
     // eslint-disable-next-line react-hooks/exhaustive-deps

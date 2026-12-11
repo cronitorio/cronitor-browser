@@ -72,11 +72,6 @@ function watchCLS(report: VitalReport): void {
   let sessionStart = 0;
   let sessionEnd = 0;
   let reported: number | undefined;
-  // A tab that opens in the background and closes unseen has no layout to shift.
-  let shown = document.visibilityState !== 'hidden';
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') shown = true;
-  }, true);
   const read = (entries: PerformanceEntry[]) => {
     for (const entry of entries as LayoutShift[]) {
       if (entry.hadRecentInput) continue;
@@ -92,6 +87,11 @@ function watchCLS(report: VitalReport): void {
   };
   const observer = observe('layout-shift', read);
   if (!observer) return;
+  // A tab that opens in the background and closes unseen has no layout to shift.
+  let shown = document.visibilityState !== 'hidden';
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') shown = true;
+  }, true);
   onHidden(() => {
     read(observer.takeRecords());
     if (shown && max !== reported) {
