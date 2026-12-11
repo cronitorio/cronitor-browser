@@ -50,6 +50,13 @@ export interface CronitorRUMConfig {
    * Default: `off` for `load()`.
    */
   trackMode?: 'pageload' | 'history' | 'off';
+  /** Sends the URL fragment (the part after `#`). Default: false. */
+  includeURLFragment?: boolean;
+  /**
+   * The query parameters to send with the URL, for example `['tab', 'page']`.
+   * Default: none; the URL is sent without its query.
+   */
+  includeURLQueryParams?: string[];
 }
 
 const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_\-.]{0,63}$/;
@@ -105,9 +112,11 @@ function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void
     event_name: eventName,
     user_agent: navigator.userAgent,
     url: pageUrl(),
+    referrer: referrer(),
     language: navigator.language,
     screen_width: window.innerWidth,
     timezone: timezone(),
+    ...utmParams(),
     ...pageLoadTimings(eventName),
     ...dimensions,
   };
@@ -167,10 +176,48 @@ function send(event: CronitorRUMEvent): void {
   }
 }
 
-/** The page without its port, query and fragment. */
+/** The page without its port. The query and the fragment are sent only when configured. */
 function pageUrl(): string {
-  const { protocol, hostname, pathname } = window.location;
-  return `${protocol}//${hostname}${pathname}`;
+  const { protocol, hostname, pathname, search, hash } = window.location;
+  const parts: string[] = [];
+  const wanted = current.includeURLQueryParams || [];
+  if (wanted.length > 0) {
+    const params = new URLSearchParams(search);
+    for (const name of wanted) {
+      if (!params.has(name)) continue;
+      const value = params.get(name);
+      parts.push(value ? `${name}=${value}` : name);
+    }
+  }
+  const query = parts.length > 0 ? `?${parts.join('&')}` : '';
+  return `${protocol}//${hostname}${pathname}${query}${current.includeURLFragment ? hash : ''}`;
+}
+
+/** The referring page without its query, when it is on another host. */
+function referrer(): string | undefined {
+  try {
+    if (!document.referrer) return undefined;
+    const parsed = new URL(document.referrer);
+    if (parsed.hostname.toLowerCase() === window.location.hostname.toLowerCase()) return undefined;
+    return `${parsed.protocol}//${parsed.hostname}${parsed.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function queryValue(pattern: RegExp): string | undefined {
+  const match = window.location.search.match(pattern);
+  return match ? match[2] : undefined;
+}
+
+function utmParams(): Partial<CronitorRUMEvent> {
+  return {
+    utm_source: queryValue(/[?&](ref|source|utm_source)=([^?&]+)/),
+    utm_campaign: queryValue(/[?&](utm_campaign)=([^?&]+)/),
+    utm_medium: queryValue(/[?&](utm_medium)=([^?&]+)/),
+    utm_content: queryValue(/[?&](utm_content)=([^?&]+)/),
+    utm_term: queryValue(/[?&](utm_term)=([^?&]+)/),
+  };
 }
 
 function timezone(): string | undefined {
