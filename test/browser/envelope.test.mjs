@@ -19,7 +19,7 @@ test('posts one envelope per event to /e with the key in the query string', asyn
   assert.deepEqual(request.query, {
     sentry_key: INGEST_KEY,
     sentry_version: '7',
-    sentry_client: `cronitor-browser/${SDK_VERSION}`,
+    sentry_client: `monitorio-browser/${SDK_VERSION}`,
   });
   // A "simple" CORS content type: anything else would cost a preflight on every event.
   assert.equal(request.headers['content-type'], 'text/plain;charset=UTF-8');
@@ -31,7 +31,7 @@ test('posts one envelope per event to /e with the key in the query string', asyn
   assert.match(request.header.event_id, /^[0-9a-f]{32}$/);
   assert.equal(request.header.event_id, returnedId);
   assert.equal(request.header.event_id, request.event.event_id);
-  assert.deepEqual(request.header.sdk, { name: 'cronitor-browser', version: SDK_VERSION });
+  assert.deepEqual(request.header.sdk, { name: 'monitorio-browser', version: SDK_VERSION });
   assert.match(request.header.sent_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   assert.ok(Math.abs(Date.parse(request.header.sent_at) - Date.now()) < 60_000);
   assert.equal(request.header.dsn, undefined, 'the key travels in the query string only');
@@ -70,9 +70,9 @@ test('event carries platform, sdk, environment, request and browser contexts', a
   assert.equal(typeof event.timestamp, 'number');
   assert.ok(event.timestamp >= before - 1 && event.timestamp <= after + 1, 'timestamp is epoch seconds');
 
-  assert.equal(event.sdk.name, 'cronitor-browser');
+  assert.equal(event.sdk.name, 'monitorio-browser');
   assert.equal(event.sdk.version, SDK_VERSION);
-  assert.deepEqual(event.sdk.packages, [{ name: 'npm:cronitor-browser', version: SDK_VERSION }]);
+  assert.deepEqual(event.sdk.packages, [{ name: 'npm:@monitorio/browser', version: SDK_VERSION }]);
   assert.deepEqual(event.sdk.integrations, [
     'EventFilters',
     'LinkedErrors',

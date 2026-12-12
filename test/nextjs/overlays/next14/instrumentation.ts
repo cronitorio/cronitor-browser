@@ -1,7 +1,7 @@
 // Server and Edge init on Next.js 14. Next.js 14 calls `register()` only: it
 // has no `onRequestError` hook (and no `Instrumentation` type), so there is
 // nothing else to export here.
-import * as Cronitor from 'cronitor-browser/nextjs/server';
+import * as Cronitor from '@monitorio/browser/nextjs/server';
 
 export function register() {
   Cronitor.init({

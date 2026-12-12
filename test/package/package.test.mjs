@@ -27,31 +27,31 @@ const NOT_IN_A_CHECKOUT = new Set(['node_modules', 'dist', '.git', '.test-dist']
 let packed;
 
 const EXPORTS = {
-  'cronitor-browser': [
+  '@monitorio/browser': [
     'init', 'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext', 'setExtra',
     'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId', 'parseStack', 'Scope',
     'CronitorClient',
   ],
-  'cronitor-browser/rum': ['load', 'config', 'track', 'captureError'],
-  'cronitor-browser/react': [
+  '@monitorio/browser/rum': ['load', 'config', 'track', 'captureError'],
+  '@monitorio/browser/react': [
     'init', 'ErrorBoundary', 'withErrorBoundary', 'reactErrorHandler', 'captureException', 'captureMessage',
     'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush',
     'close', 'lastEventId',
   ],
-  'cronitor-browser/nextjs': [
+  '@monitorio/browser/nextjs': [
     'init', 'onRouterTransitionStart', 'ErrorBoundary', 'withErrorBoundary', 'reactErrorHandler',
     'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext', 'setExtra', 'setExtras',
     'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
-  'cronitor-browser/nextjs/rum': ['useCronitor'],
-  'cronitor-browser/nextjs/server': [
+  '@monitorio/browser/nextjs/rum': ['useMonitorio', 'useCronitor'],
+  '@monitorio/browser/nextjs/server': [
     'init', 'onRequestError', 'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext',
     'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
-  'cronitor-browser/nextjs/config': ['withCronitorConfig'],
-  'cronitor-browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'cronitorDebugIds', 'generateDebugId'],
+  '@monitorio/browser/nextjs/config': ['withMonitorioConfig', 'withCronitorConfig'],
+  '@monitorio/browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'cronitorDebugIds', 'generateDebugId'],
 };
-const NEEDS_REACT = ['cronitor-browser/react', 'cronitor-browser/nextjs', 'cronitor-browser/nextjs/rum'];
+const NEEDS_REACT = ['@monitorio/browser/react', '@monitorio/browser/nextjs', '@monitorio/browser/nextjs/rum'];
 
 // Prints `{ exportName: typeof value }` for one specifier. There is no `window` in Node.
 const PROBE_CJS = `
@@ -160,22 +160,23 @@ test('every path that package.json points to is in the tarball', () => {
 test('package.json names the source repository, so that the npm page links to it', () => {
   assert.deepEqual(PKG.repository, { type: 'git', url: 'git+https://github.com/cronitorio/cronitor-browser.git' });
   assert.equal(PKG.bugs?.url, 'https://github.com/cronitorio/cronitor-browser/issues');
-  assert.equal(PKG.homepage, 'https://github.com/cronitorio/cronitor-browser#readme');
+  assert.equal(PKG.homepage, 'https://monitor.io');
 });
 
-test('cronitor-browser/package.json can be loaded by a consumer', () => {
-  const script = "process.stdout.write(require('cronitor-browser/package.json').version)";
+test('@monitorio/browser/package.json can be loaded by a consumer', () => {
+  const script = "process.stdout.write(require('@monitorio/browser/package.json').version)";
   assert.equal(run(process.execPath, ['-e', script], bare), PKG.version);
   const viaImport =
     "import { createRequire } from 'node:module';" +
-    "process.stdout.write(createRequire(import.meta.url).resolve('cronitor-browser/package.json'))";
-  assert.match(run(process.execPath, ['--input-type=module', '-e', viaImport], bare), /cronitor-browser[/\\]package\.json$/);
+    "process.stdout.write(createRequire(import.meta.url).resolve('@monitorio/browser/package.json'))";
+  assert.match(run(process.execPath, ['--input-type=module', '-e', viaImport], bare), /@monitorio[/\\]browser[/\\]package\.json$/);
 });
 
 test('installing the tarball brings in no other package', () => {
   const installed = fs.readdirSync(path.join(bare, 'node_modules')).filter((name) => !name.startsWith('.'));
-  assert.deepEqual(installed, ['cronitor-browser']);
-  const manifest = JSON.parse(fs.readFileSync(path.join(bare, 'node_modules/cronitor-browser/package.json'), 'utf8'));
+  assert.deepEqual(installed, ['@monitorio']);
+  assert.deepEqual(fs.readdirSync(path.join(bare, 'node_modules', '@monitorio')), ['browser']);
+  const manifest = JSON.parse(fs.readFileSync(path.join(bare, 'node_modules/@monitorio/browser/package.json'), 'utf8'));
   assert.equal(manifest.dependencies, undefined);
   assert.deepEqual(manifest.peerDependenciesMeta, { next: { optional: true }, react: { optional: true } });
 });
@@ -217,8 +218,8 @@ test('nextjs/config detects next installed beside the package in both ESM and CJ
   fs.mkdirSync(path.join(beside, 'node_modules', 'next'), { recursive: true });
   fs.mkdirSync(unrelatedCwd, { recursive: true });
   fs.cpSync(
-    path.join(bare, 'node_modules', 'cronitor-browser'),
-    path.join(beside, 'node_modules', 'cronitor-browser'),
+    path.join(bare, 'node_modules', '@monitorio', 'browser'),
+    path.join(beside, 'node_modules', '@monitorio', 'browser'),
     { recursive: true },
   );
   fs.writeFileSync(
@@ -226,8 +227,8 @@ test('nextjs/config detects next installed beside the package in both ESM and CJ
     JSON.stringify({ name: 'next', version: '16.5.1' }),
   );
 
-  const esmEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.mjs');
-  const cjsEntry = path.join(beside, 'node_modules', 'cronitor-browser', 'dist', 'nextjs-config.cjs');
+  const esmEntry = path.join(beside, 'node_modules', '@monitorio', 'browser', 'dist', 'nextjs-config.mjs');
+  const cjsEntry = path.join(beside, 'node_modules', '@monitorio', 'browser', 'dist', 'nextjs-config.cjs');
 
   const esmOut = JSON.parse(
     run(
@@ -235,8 +236,8 @@ test('nextjs/config detects next installed beside the package in both ESM and CJ
       [
         '--input-type=module',
         '-e',
-        `import { withCronitorConfig } from ${JSON.stringify(esmEntry)};` +
-          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+        `import { withMonitorioConfig } from ${JSON.stringify(esmEntry)};` +
+          `const cfg = withMonitorioConfig({ poweredByHeader: false });` +
           `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
       ],
       unrelatedCwd,
@@ -249,8 +250,8 @@ test('nextjs/config detects next installed beside the package in both ESM and CJ
       process.execPath,
       [
         '-e',
-        `const { withCronitorConfig } = require(${JSON.stringify(cjsEntry)});` +
-          `const cfg = withCronitorConfig({ poweredByHeader: false });` +
+        `const { withMonitorioConfig } = require(${JSON.stringify(cjsEntry)});` +
+          `const cfg = withMonitorioConfig({ poweredByHeader: false });` +
           `process.stdout.write(JSON.stringify({ maps: cfg.productionBrowserSourceMaps, hasHook: typeof cfg.compiler?.runAfterProductionCompile === 'function', hasWebpack: typeof cfg.webpack === 'function' }));`,
       ],
       unrelatedCwd,
@@ -264,8 +265,8 @@ test('the require and import builds share one client', () => {
     path.join(bare, 'dual.mjs'),
     `
     import { createRequire } from 'node:module';
-    const cjs = createRequire(import.meta.url)('cronitor-browser');
-    const esm = await import('cronitor-browser');
+    const cjs = createRequire(import.meta.url)('@monitorio/browser');
+    const esm = await import('@monitorio/browser');
     const sent = [];
     cjs.init({ ingestKey: '${KEY}', transport: (request) => { sent.push(request.event.message); return { status: 200 }; } });
     const id = esm.captureMessage('sent through the other build');
@@ -285,7 +286,7 @@ test('init and capture work in plain Node without touching globals, and ErrorBou
     `
     import * as React from 'react';
     import { renderToString } from 'react-dom/server';
-    import * as Cronitor from 'cronitor-browser/react';
+    import * as Cronitor from '@monitorio/browser/react';
 
     const globalsBefore = [globalThis.fetch, globalThis.setTimeout, console.error];
     const sent = [];
@@ -368,7 +369,7 @@ function consumerSources(extension) {
 function declarationsUsed(listing) {
   return listing
     .split('\n')
-    .filter((line) => line.includes(`${path.sep}node_modules${path.sep}cronitor-browser${path.sep}dist${path.sep}`))
+    .filter((line) => line.includes(`${path.sep}node_modules${path.sep}@monitorio${path.sep}browser${path.sep}dist${path.sep}`))
     .map((line) => path.basename(line.trim()));
 }
 

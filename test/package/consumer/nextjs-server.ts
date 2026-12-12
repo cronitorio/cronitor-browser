@@ -1,6 +1,6 @@
-// A strict TypeScript consumer of `cronitor-browser/nextjs/server`, as in instrumentation.ts.
-import * as Cronitor from 'cronitor-browser/nextjs/server';
-import type { NextRequestErrorContext, NextRequestInfo } from 'cronitor-browser/nextjs/server';
+// A strict TypeScript consumer of `@monitorio/browser/nextjs/server`, as in instrumentation.ts.
+import * as Cronitor from '@monitorio/browser/nextjs/server';
+import type { NextRequestErrorContext, NextRequestInfo } from '@monitorio/browser/nextjs/server';
 
 export function register(): void {
   Cronitor.init({ ingestKey: '0'.repeat(32), environment: 'test' });

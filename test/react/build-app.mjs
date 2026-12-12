@@ -30,7 +30,7 @@ const PAGE = `<!doctype html>
 /** Returns the directory that holds `<mode>/index.html` and `<mode>/app.js` for each mode. */
 export async function buildReactApps() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-browser-react-'));
-  const alias = { 'cronitor-browser/react': path.join(DIST, 'react.mjs') };
+  const alias = { '@monitorio/browser/react': path.join(DIST, 'react.mjs') };
   if (REACT_MAJOR < 18) alias['react-dom/client'] = path.join(here, 'legacy-root.js');
 
   for (const mode of MODES) {

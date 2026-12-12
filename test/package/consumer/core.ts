@@ -1,5 +1,5 @@
-// A strict TypeScript consumer of `cronitor-browser`. Typechecked, never run.
-import * as Cronitor from 'cronitor-browser';
+// A strict TypeScript consumer of `@monitorio/browser`. Typechecked, never run.
+import * as Cronitor from '@monitorio/browser';
 import type {
   Breadcrumb,
   CronitorBrowserOptions,
@@ -7,7 +7,7 @@ import type {
   EventHint,
   SeverityLevel,
   TransportFn,
-} from 'cronitor-browser';
+} from '@monitorio/browser';
 
 const transport: TransportFn = async (request) => {
   const url: string = request.url;

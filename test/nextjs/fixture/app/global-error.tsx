@@ -3,7 +3,7 @@
 // `app/global-error.js` as the README describes it. A global error page
 // replaces the root layout, so it brings its own <html> and <body>.
 import { useEffect } from 'react';
-import { captureException } from 'cronitor-browser/nextjs';
+import { captureException } from '@monitorio/browser/nextjs';
 
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {

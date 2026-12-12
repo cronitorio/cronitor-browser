@@ -9,7 +9,7 @@ import type {
   SeverityLevel,
   User,
 } from './types.js';
-import { SDK_NAME, SDK_VERSION } from './version.js';
+import { SDK_NAME, SDK_PACKAGE, SDK_VERSION } from './version.js';
 import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
 import { BrowserTransport } from './transport.js';
 import { MAX_BREADCRUMBS, Scope } from './scope.js';
@@ -317,7 +317,7 @@ class NextServerClient {
     this.credentials = resolveCredentials(options, SDK_NAME);
     if (!this.credentials) {
       this.enabled = false;
-      console.warn('[cronitor-browser/nextjs/server] Missing or invalid ingestKey/dsn; SDK disabled as a no-op.');
+      console.warn('[monitorio-browser/nextjs/server] Missing or invalid ingestKey/dsn; SDK disabled as a no-op.');
       return;
     }
 
@@ -379,7 +379,7 @@ class NextServerClient {
       if (trackable && eventId) markCaptured(error, eventId);
       return eventId;
     } catch (err) {
-      if (this.options.debug) console.warn('[cronitor-browser/nextjs/server] captureException failed:', err);
+      if (this.options.debug) console.warn('[monitorio-browser/nextjs/server] captureException failed:', err);
       return null;
     }
   }
@@ -403,7 +403,7 @@ class NextServerClient {
       event.message = truncate(safeString(message), 4000);
       return this._sendEvent(event, { ...hint, captureContext });
     } catch (err) {
-      if (this.options.debug) console.warn('[cronitor-browser/nextjs/server] captureMessage failed:', err);
+      if (this.options.debug) console.warn('[monitorio-browser/nextjs/server] captureMessage failed:', err);
       return null;
     }
   }
@@ -448,7 +448,7 @@ class NextServerClient {
         name: SDK_NAME,
         version: SDK_VERSION,
         integrations: ['EventFilters', 'LinkedErrors', 'NextjsServer'],
-        packages: [{ name: `npm:${SDK_NAME}`, version: SDK_VERSION }],
+        packages: [{ name: `npm:${SDK_PACKAGE}`, version: SDK_VERSION }],
       },
       contexts,
     };
@@ -693,7 +693,7 @@ function writableScope(method: string): Scope | null {
   if (!state.warnedNoRequest) {
     state.warnedNoRequest = true;
     console.warn(
-      `[cronitor-browser/nextjs/server] ${method}() was called where the SDK cannot tell which request is ` +
+      `[monitorio-browser/nextjs/server] ${method}() was called where the SDK cannot tell which request is ` +
         'running, so it was ignored: the data would otherwise appear on the events of other requests. ' +
         'Wrap the code in withScope(() => ...), or pass the data to the capture call ' +
         "(captureException(error, { captureContext: { user, tags } })). For data that belongs on every event, " +

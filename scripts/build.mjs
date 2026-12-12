@@ -99,12 +99,12 @@ for (const file of fs.readdirSync(dist)) {
 
 // Measure full bundled min+gz size for each browser/edge entrypoint (excluding react/next peer deps).
 const sizeTargets = [
-  ['cronitor-browser (core)', 'src/index.ts', []],
-  ['cronitor-browser/rum', 'src/rum.ts', []],
-  ['cronitor-browser/react', 'src/react.ts', ['react']],
-  ['cronitor-browser/nextjs', 'src/nextjs.ts', ['react', 'next']],
-  ['cronitor-browser/nextjs/rum', 'src/nextjs-rum.ts', ['react']],
-  ['cronitor-browser/nextjs/server', 'src/nextjs-server.ts', []],
+  ['@monitorio/browser (core)', 'src/index.ts', []],
+  ['@monitorio/browser/rum', 'src/rum.ts', []],
+  ['@monitorio/browser/react', 'src/react.ts', ['react']],
+  ['@monitorio/browser/nextjs', 'src/nextjs.ts', ['react', 'next']],
+  ['@monitorio/browser/nextjs/rum', 'src/nextjs-rum.ts', ['react']],
+  ['@monitorio/browser/nextjs/server', 'src/nextjs-server.ts', []],
 ];
 
 console.log('\nBundle sizes (min + gzip):');

@@ -142,18 +142,18 @@ describe('debug IDs', () => {
       warnings.sort();
       assert.equal(warnings.length, 3);
       assert.deepEqual(warnings.slice(0, 2), [
-        `[cronitor-browser] injectDebugIds: 1 file got no debug ID (its source map is not valid JSON): ${path.join(tmp, 'bad-map.js')}`,
-        `[cronitor-browser] injectDebugIds: 1 file got no debug ID (the file does not exist): ${path.join(tmp, 'missing.js')}`,
+        `[monitorio-browser] injectDebugIds: 1 file got no debug ID (its source map is not valid JSON): ${path.join(tmp, 'bad-map.js')}`,
+        `[monitorio-browser] injectDebugIds: 1 file got no debug ID (the file does not exist): ${path.join(tmp, 'missing.js')}`,
       ]);
       // The first of the three files is the one the directory lists first.
       assert.match(
         warnings[2],
-        /^\[cronitor-browser\] injectDebugIds: 3 files got no debug ID \(no source map file next to it\): .*[/\\](?:inline|no-map-1|no-map-2)\.js and 2 more$/,
+        /^\[monitorio-browser\] injectDebugIds: 3 files got no debug ID \(no source map file next to it\): .*[/\\](?:inline|no-map-1|no-map-2)\.js and 2 more$/,
       );
 
       warnings.length = 0;
       assert.deepEqual(injectDebugIds({ dir: path.join(tmp, 'nowhere') }), []);
-      assert.deepEqual(warnings, [`[cronitor-browser] injectDebugIds: the directory ${path.join(tmp, 'nowhere')} does not exist.`]);
+      assert.deepEqual(warnings, [`[monitorio-browser] injectDebugIds: the directory ${path.join(tmp, 'nowhere')} does not exist.`]);
 
       // Nothing to say when everything worked.
       warnings.length = 0;

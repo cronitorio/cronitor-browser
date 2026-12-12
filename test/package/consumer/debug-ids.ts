@@ -1,7 +1,7 @@
-// A strict TypeScript consumer of `cronitor-browser/debug-ids`, as in a build script.
+// A strict TypeScript consumer of `@monitorio/browser/debug-ids`, as in a build script.
 import type { Plugin } from 'esbuild';
-import { cronitorDebugIds, generateDebugId, injectDebugIds, injectNextDebugIds } from 'cronitor-browser/debug-ids';
-import type { InjectResult } from 'cronitor-browser/debug-ids';
+import { cronitorDebugIds, generateDebugId, injectDebugIds, injectNextDebugIds } from '@monitorio/browser/debug-ids';
+import type { InjectResult } from '@monitorio/browser/debug-ids';
 
 const results: InjectResult[] = injectDebugIds({ dir: 'dist' });
 export const ids: string[] = results.map((result) => result.debugId);

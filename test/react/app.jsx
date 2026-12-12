@@ -3,7 +3,7 @@
 // react-dom. The tests pick a scenario with `testApp.mount(name)`.
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import * as Cronitor from 'cronitor-browser/react';
+import * as Cronitor from '@monitorio/browser/react';
 
 const { ErrorBoundary, withErrorBoundary, reactErrorHandler } = Cronitor;
 

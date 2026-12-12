@@ -1,6 +1,6 @@
-// A strict TypeScript consumer of `cronitor-browser/nextjs`, as in instrumentation-client.ts.
-import * as Cronitor from 'cronitor-browser/nextjs';
-import type { CronitorBrowserOptions } from 'cronitor-browser/nextjs';
+// A strict TypeScript consumer of `@monitorio/browser/nextjs`, as in instrumentation-client.ts.
+import * as Cronitor from '@monitorio/browser/nextjs';
+import type { CronitorBrowserOptions } from '@monitorio/browser/nextjs';
 
 const options: CronitorBrowserOptions = { ingestKey: '0'.repeat(32), environment: 'test' };
 Cronitor.init(options);

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0
+
+### Changed
+
+- Rebranded npm package from `cronitor-browser` to `@monitorio/browser` with `publishConfig.access = "public"`.
+- Updated `SDK_NAME` to `'monitorio-browser'` and SDK package metadata to `'npm:@monitorio/browser'`.
+- Added `withMonitorioConfig` (keeping `withCronitorConfig` as an exported alias) in `@monitorio/browser/nextjs/config`.
+- Added `useMonitorio` (keeping `useCronitor` as an exported alias) in `@monitorio/browser/nextjs/rum`.
+- Added `MONITORIO_API_KEY` environment variable support in `withMonitorioConfig`, falling back to `CRONITOR_API_KEY` when unset.
+- Kept `https://rum.cronitor.io` as the default RUM `ingestionHost` while using `https://ingest.monitor.io` for error ingest and `https://monitor.io` for source map uploads.
+
 ## 0.3.0
 
 ### Added

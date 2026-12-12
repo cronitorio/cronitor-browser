@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import * as Cronitor from 'cronitor-browser/nextjs';
+import * as Cronitor from '@monitorio/browser/nextjs';
 import { caseId } from './case-id';
 
 export function ThrowInHandler() {

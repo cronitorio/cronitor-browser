@@ -79,7 +79,7 @@ function checkEnvelope(t, record) {
   t.equal(record.path, '/e', 'sink request path');
   t.equal(record.query.sentry_key, INGEST_KEY, 'sentry_key');
   t.equal(record.query.sentry_version, '7', 'sentry_version');
-  t.match(record.query.sentry_client, /^cronitor-browser\/\d+\.\d+\.\d+/, 'sentry_client');
+  t.match(record.query.sentry_client, /^monitorio-browser\/\d+\.\d+\.\d+/, 'sentry_client');
   t.equal(record.parseError, null, 'envelope parses');
   if (!record.envelope) return;
   t.equal(record.envelope.items.length, 1, 'items in the envelope');
@@ -94,7 +94,7 @@ function checkEnvelope(t, record) {
 function checkCommon(t, ctx, event) {
   t.equal(event.environment, 'production', 'environment');
   t.equal(event.release, RELEASE, 'release');
-  t.equal(event.sdk?.name, 'cronitor-browser', 'sdk.name');
+  t.equal(event.sdk?.name, 'monitorio-browser', 'sdk.name');
   t.equal(event.sdk?.version, ctx.installed.sdk, 'sdk.version');
   t.ok(
     typeof event.timestamp === 'number' && Math.abs(event.timestamp - Date.now() / 1000) < 120,
@@ -640,7 +640,7 @@ const slowIngestScenarios = [
 const wrongEntryScenarios = [
   {
     id: 'server-capture-via-client-entry',
-    title: 'captureMessage imported from cronitor-browser/nextjs in a route handler sends nothing and says so once',
+    title: 'captureMessage imported from @monitorio/browser/nextjs in a route handler sends nothing and says so once',
     async run(ctx) {
       const { t } = ctx;
       // The client entry reports from the browser only. Used in server code
@@ -660,11 +660,11 @@ const wrongEntryScenarios = [
       const warnings = ctx
         .serverLog()
         .split('\n')
-        .filter((line) => line.includes('[cronitor-browser/nextjs] captureMessage() was called on the server'));
+        .filter((line) => line.includes('[monitorio-browser/nextjs] captureMessage() was called on the server'));
       // One per runtime: the Node.js server and the Edge sandbox each load their own copy.
       t.equal(warnings.length, runtimes.length, 'warnings in the server log');
       for (const line of warnings) {
-        t.includes(line, "'cronitor-browser/nextjs/server'", 'the warning names the server entry');
+        t.includes(line, "'@monitorio/browser/nextjs/server'", 'the warning names the server entry');
       }
     },
   },

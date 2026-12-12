@@ -82,7 +82,7 @@ export class BrowserTransport {
       if (this.debug && !this.reportedRateLimit) {
         this.reportedRateLimit = true;
         this.warn(
-          `[cronitor-browser] Rate limited for ${Math.ceil((this.rateLimitedUntil - now) / 1000)}s; dropping event.`,
+          `[monitorio-browser] Rate limited for ${Math.ceil((this.rateLimitedUntil - now) / 1000)}s; dropping event.`,
         );
       }
       return null;
@@ -91,7 +91,7 @@ export class BrowserTransport {
     if (this.inFlight.size >= MAX_IN_FLIGHT) {
       this.dropped += 1;
       if (this.debug) {
-        this.warn(`[cronitor-browser] Transport queue full (${MAX_IN_FLIGHT}); dropping event.`);
+        this.warn(`[monitorio-browser] Transport queue full (${MAX_IN_FLIGHT}); dropping event.`);
       }
       return null;
     }
@@ -100,7 +100,7 @@ export class BrowserTransport {
     try {
       serialized = serializeEnvelope(event, new Date(), this.sdkName);
     } catch (err) {
-      if (this.debug) this.warn('[cronitor-browser] Failed to serialize envelope:', err);
+      if (this.debug) this.warn('[monitorio-browser] Failed to serialize envelope:', err);
       return null;
     }
 
@@ -109,7 +109,7 @@ export class BrowserTransport {
       this.dropped += 1;
       if (this.debug) {
         this.warn(
-          `[cronitor-browser] Event dropped: ${serialized.eventBytes} bytes after trimming, the limit is ${MAX_EVENT_BYTES}.`,
+          `[monitorio-browser] Event dropped: ${serialized.eventBytes} bytes after trimming, the limit is ${MAX_EVENT_BYTES}.`,
         );
       }
       return null;
@@ -126,7 +126,7 @@ export class BrowserTransport {
 
     const task = this._deliver(item)
       .catch((err) => {
-        if (this.debug) this.warn('[cronitor-browser] Transport error:', err);
+        if (this.debug) this.warn('[monitorio-browser] Transport error:', err);
       })
       .finally(() => {
         this.inFlight.delete(task);
@@ -159,7 +159,7 @@ export class BrowserTransport {
       this.dropped += 1;
       if (this.debug) {
         this.warn(
-          `[cronitor-browser] Event dropped: ${item.bytes} bytes cannot be sent` +
+          `[monitorio-browser] Event dropped: ${item.bytes} bytes cannot be sent` +
             (this.unloading ? ' while the page unloads.' : '.'),
         );
       }
@@ -261,10 +261,10 @@ export class BrowserTransport {
       this.rateLimitedUntil = Date.now() + delayMs;
       this.reportedRateLimit = false;
       if (this.debug) {
-        this.warn(`[cronitor-browser] Received HTTP 429; pausing for ${Math.ceil(delayMs / 1000)}s.`);
+        this.warn(`[monitorio-browser] Received HTTP 429; pausing for ${Math.ceil(delayMs / 1000)}s.`);
       }
     } else if (res.status >= 400 && this.debug) {
-      this.warn(`[cronitor-browser] Ingest returned HTTP ${res.status}.`);
+      this.warn(`[monitorio-browser] Ingest returned HTTP ${res.status}.`);
     }
   }
 

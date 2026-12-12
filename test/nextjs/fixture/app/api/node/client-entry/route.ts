@@ -1,7 +1,7 @@
 // A route handler that imports a capture function from the client entry
-// (`cronitor-browser/nextjs`, the one the README uses in app/error.js)
-// instead of `cronitor-browser/nextjs/server`.
-import { captureMessage } from 'cronitor-browser/nextjs';
+// (`@monitorio/browser/nextjs`, the one the README uses in app/error.js)
+// instead of `@monitorio/browser/nextjs/server`.
+import { captureMessage } from '@monitorio/browser/nextjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
