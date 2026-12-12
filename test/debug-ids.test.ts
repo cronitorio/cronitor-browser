@@ -165,6 +165,84 @@ describe('debug IDs', () => {
     }
   });
 
+  it('resolves the trailing standalone sourceMappingURL comment even when earlier code contains one in a string', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-trail-'));
+    try {
+      const jsFile = path.join(tmp, 'chunk.js');
+      const mapFile = path.join(tmp, '0zzhash.js.map');
+      fs.writeFileSync(
+        jsFile,
+        'var s="\\n//# sourceMappingURL="+u;console.log(s);\n//# sourceMappingURL=0zzhash.js.map\n',
+        'utf8',
+      );
+      fs.writeFileSync(
+        mapFile,
+        JSON.stringify({ version: 3, sources: ['src/chunk.ts'], names: [], mappings: 'AAAA' }),
+        'utf8',
+      );
+
+      const results = injectDebugIds({ files: [jsFile] });
+      assert.equal(results.length, 1);
+      assert.equal(results[0].mapFile, mapFile);
+      assert.equal(results[0].injected, true);
+      const afterJs = fs.readFileSync(jsFile, 'utf8');
+      assert.ok(afterJs.includes(`//# debugId=${results[0].debugId}`));
+      const afterMap = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
+      assert.equal(afterMap.debugId, results[0].debugId);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses to follow sourceMappingURL outside rootDir and never mutates outside files', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-root-'));
+    const warnings: string[] = [];
+    const realWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      const staticDir = path.join(tmp, 'static');
+      const chunksDir = path.join(staticDir, 'chunks');
+      fs.mkdirSync(chunksDir, { recursive: true });
+
+      const outsideMap = path.join(tmp, 'outside.map');
+      const origOutside = JSON.stringify({ version: 3, sources: ['secret.ts'], names: [], mappings: 'AAAA' });
+      fs.writeFileSync(outsideMap, origOutside, 'utf8');
+
+      const jsFile = path.join(chunksDir, 'a.js');
+      const siblingMap = path.join(chunksDir, 'a.js.map');
+      const origSibling = JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' });
+      fs.writeFileSync(jsFile, 'console.log(1);\n//# sourceMappingURL=../../outside.map\n', 'utf8');
+      fs.writeFileSync(siblingMap, origSibling, 'utf8');
+
+      const results = injectDebugIds({ files: [jsFile], rootDir: staticDir });
+      assert.equal(results.length, 0);
+      assert.equal(fs.readFileSync(outsideMap, 'utf8'), origOutside, 'outside map must stay byte-identical');
+      assert.equal(fs.readFileSync(siblingMap, 'utf8'), origSibling, 'sibling map must not be used as fallback');
+
+      // Explicitly passing an out-of-root map in mapFiles is also rejected by rootDir.
+      const overrideResults = injectDebugIds({
+        files: [jsFile],
+        mapFiles: new Map([[jsFile, outsideMap]]),
+        rootDir: staticDir,
+      });
+      assert.equal(overrideResults.length, 0);
+      assert.equal(fs.readFileSync(outsideMap, 'utf8'), origOutside, 'outside map stays untouched via mapFiles');
+
+      // A filename starting with ".." inside rootDir is accepted.
+      const dotdotJs = path.join(staticDir, '..foo.js');
+      const dotdotMap = path.join(staticDir, '..foo.js.map');
+      fs.writeFileSync(dotdotJs, 'console.log(2);\n//# sourceMappingURL=..foo.js.map\n', 'utf8');
+      fs.writeFileSync(dotdotMap, JSON.stringify({ version: 3, sources: ['dot.ts'], names: [], mappings: 'AAAA' }), 'utf8');
+      const dotdotResults = injectDebugIds({ files: [dotdotJs], rootDir: staticDir });
+      assert.equal(dotdotResults.length, 1);
+      assert.equal(dotdotResults[0].injected, true);
+      assert.equal(dotdotResults[0].mapFile, dotdotMap);
+    } finally {
+      console.warn = realWarn;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('attaches debug_meta from both _cronitorDebugIds and _sentryDebugIds', () => {
     const g = globalThis as Record<string, unknown>;
     const prevCronitor = g._cronitorDebugIds;
