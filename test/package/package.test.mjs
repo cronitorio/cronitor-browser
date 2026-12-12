@@ -158,8 +158,8 @@ test('every path that package.json points to is in the tarball', () => {
 });
 
 test('package.json names the source repository, so that the npm page links to it', () => {
-  assert.deepEqual(PKG.repository, { type: 'git', url: 'git+https://github.com/cronitorio/cronitor-browser.git' });
-  assert.equal(PKG.bugs?.url, 'https://github.com/cronitorio/cronitor-browser/issues');
+  assert.deepEqual(PKG.repository, { type: 'git', url: 'git+https://github.com/monitor-io/monitorio-browser.git' });
+  assert.equal(PKG.bugs?.url, 'https://github.com/monitor-io/monitorio-browser/issues');
   assert.equal(PKG.homepage, 'https://monitor.io');
 });
 

@@ -18,10 +18,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cronitorio/cronitor-browser.git"
+    "url": "git+https://github.com/monitor-io/monitorio-browser.git"
   },
   "bugs": {
-    "url": "https://github.com/cronitorio/cronitor-browser/issues"
+    "url": "https://github.com/monitor-io/monitorio-browser/issues"
   },
   "homepage": "https://monitor.io",
   "type": "module",
