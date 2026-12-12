@@ -1,18 +1,18 @@
 // Values the application passes in: an invalid sampleRate, and tags without a value.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CronitorClient } from '../src/client';
+import { MonitorioClient } from '../src/client';
 import { Scope } from '../src/scope';
-import type { CronitorBrowserOptions, CronitorEvent } from '../src/types';
+import type { MonitorioBrowserOptions, MonitorioEvent } from '../src/types';
 
 function makeClient(options: Record<string, unknown>) {
-  const events: CronitorEvent[] = [];
+  const events: MonitorioEvent[] = [];
   const warnings: string[] = [];
   const realWarn = console.warn;
   console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
-  let client: CronitorClient;
+  let client: MonitorioClient;
   try {
-    client = new CronitorClient(
+    client = new MonitorioClient(
       {
         ingestKey: '0123456789abcdef0123456789abcdef',
         ingestUrl: 'http://127.0.0.1:9',
@@ -22,7 +22,7 @@ function makeClient(options: Record<string, unknown>) {
           return { status: 200 };
         },
         ...options,
-      } as CronitorBrowserOptions,
+      } as MonitorioBrowserOptions,
       { installBrowserHooks: false },
     );
   } finally {
@@ -31,7 +31,7 @@ function makeClient(options: Record<string, unknown>) {
   return { client, events, warnings };
 }
 
-function sendTwenty(client: CronitorClient): void {
+function sendTwenty(client: MonitorioClient): void {
   for (let i = 0; i < 20; i++) client.captureMessage(`message ${i}`);
 }
 

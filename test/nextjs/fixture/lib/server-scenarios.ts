@@ -1,6 +1,6 @@
 // Request handlers shared by the Node.js and the Edge variant of each route.
 // The route files only re-export them and pick the runtime.
-import * as Cronitor from '@monitorio/browser/nextjs/server';
+import * as Monitorio from '@monitorio/browser/nextjs/server';
 
 export function caseOf(request: Request): string {
   return new URL(request.url).searchParams.get('case') ?? 'no-case';
@@ -20,7 +20,7 @@ export async function caughtRoute(request: Request): Promise<Response> {
   try {
     failingOperation(id);
   } catch (err) {
-    eventId = Cronitor.captureException(err);
+    eventId = Monitorio.captureException(err);
   }
   return Response.json({ ok: true, eventId });
 }
@@ -31,17 +31,17 @@ export async function caughtAndRethrownRoute(request: Request): Promise<Response
   try {
     failingOperation(caseOf(request));
   } catch (err) {
-    Cronitor.captureException(err);
+    Monitorio.captureException(err);
     throw err;
   }
 }
 
 export async function messageRoute(request: Request): Promise<Response> {
   const id = caseOf(request);
-  const eventId = Cronitor.withScope((scope) => {
+  const eventId = Monitorio.withScope((scope) => {
     scope.setTag('feature', 'checkout');
-    Cronitor.addBreadcrumb({ category: 'app', message: `crumb ${id}`, level: 'info' });
-    return Cronitor.captureMessage(`server message ${id}`, 'warning');
+    Monitorio.addBreadcrumb({ category: 'app', message: `crumb ${id}`, level: 'info' });
+    return Monitorio.captureMessage(`server message ${id}`, 'warning');
   });
   return Response.json({ ok: true, eventId });
 }
@@ -69,8 +69,8 @@ export function meet(key: string): Promise<void> {
 /** Sets the user and a tag in a helper, after an await: the way an application reads a session. */
 export async function identify(who: string): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 5));
-  Cronitor.setUser({ id: who });
-  Cronitor.setTag('who', who);
+  Monitorio.setUser({ id: who });
+  Monitorio.setTag('who', who);
 }
 
 // A request with `who` sets its own user, tag and breadcrumb, waits until the
@@ -82,10 +82,10 @@ export async function scopeRoute(request: Request): Promise<Response> {
   const who = url.searchParams.get('who');
   if (who) {
     await identify(who);
-    Cronitor.addBreadcrumb({ category: 'app', message: `crumb ${id} ${who}` });
+    Monitorio.addBreadcrumb({ category: 'app', message: `crumb ${id} ${who}` });
     await meet(id);
   }
-  Cronitor.captureMessage(`scope message ${id} ${who ?? 'anonymous'}`);
+  Monitorio.captureMessage(`scope message ${id} ${who ?? 'anonymous'}`);
   if (url.searchParams.get('fail')) throw new Error(`scope boom ${id} ${who}`);
   return Response.json({ ok: true });
 }
@@ -93,15 +93,15 @@ export async function scopeRoute(request: Request): Promise<Response> {
 // The same with an explicit scope: what the README tells an application to do
 // where the SDK cannot tell requests apart on its own.
 export function wrappedScopeRoute(request: Request): Promise<Response> {
-  return Cronitor.withScope(async (scope) => {
+  return Monitorio.withScope(async (scope) => {
     const id = caseOf(request);
     const who = new URL(request.url).searchParams.get('who') ?? 'nobody';
     scope.setTag('who', who);
-    Cronitor.setUser({ id: who });
-    Cronitor.addBreadcrumb({ category: 'app', message: `crumb ${id} ${who}` });
+    Monitorio.setUser({ id: who });
+    Monitorio.addBreadcrumb({ category: 'app', message: `crumb ${id} ${who}` });
     await meet(`wrapped ${id}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    Cronitor.captureMessage(`wrapped scope message ${id} ${who}`);
+    Monitorio.captureMessage(`wrapped scope message ${id} ${who}`);
     return Response.json({ ok: true });
   });
 }

@@ -79,13 +79,15 @@ test('a second script tag for script.js changes nothing', async (t) => {
   assert.deepEqual(ctx.consoleMessages.filter((m) => m.text.includes('missing clientKey')), []);
 });
 
-test('window.cronitor.version says which script a page got', async (t) => {
+test('window.monitorio.version and window.cronitor.version say which script a page got', async (t) => {
   // The CDN keeps script.js for a day, so two versions are live during a rollout.
   const ctx = await openRum(suite, t, {
     path: (rum) => `/rum-script-snippet-first.html?sink=${encodeURIComponent(rum.url)}`,
     ready: scriptReady,
   });
+  assert.equal(await ctx.page.evaluate(() => window.monitorio.version), SDK_VERSION);
   assert.equal(await ctx.page.evaluate(() => window.cronitor.version), SDK_VERSION);
+  assert.equal(await ctx.page.evaluate(() => window.monitorio === window.cronitor), true);
 });
 
 test('dist/script.js is one minified classic script within the size budget, with no error SDK code', () => {

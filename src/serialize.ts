@@ -1,4 +1,4 @@
-import type { CronitorEvent, SeverityLevel } from './types.js';
+import type { MonitorioEvent, SeverityLevel } from './types.js';
 
 /** The largest event JSON that is sent, in bytes. A larger event is trimmed, or dropped. */
 export const MAX_EVENT_BYTES = 200_000;
@@ -223,7 +223,7 @@ function cutKey(cuts: Cut[], record: Json, key: string, replacement?: string): v
  * was cut. The result can still be over the limit: the transport drops it then.
  * `maxBytes` is lower for an event that has to fit a keepalive request.
  */
-export function serializeEvent(event: CronitorEvent, maxBytes = MAX_EVENT_BYTES): { json: string; bytes: number } {
+export function serializeEvent(event: MonitorioEvent, maxBytes = MAX_EVENT_BYTES): { json: string; bytes: number } {
   const copy = jsonSafe(event, 8, 200) as Json;
   if (copy.tags) copy.tags = capRecord(copy.tags, MAX_TAGS, MAX_TAG_VALUE_LENGTH);
   if (copy.user) copy.user = capRecord(copy.user, MAX_USER_FIELDS, MAX_VALUE_LENGTH);

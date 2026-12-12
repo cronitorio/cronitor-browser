@@ -9,7 +9,7 @@ test('posts one envelope per event to /e with the key in the query string', asyn
   const { page, sink, init, flush } = await suite.open(t);
   await init();
 
-  const returnedId = await page.evaluate(() => window.Cronitor.captureMessage('wire check'));
+  const returnedId = await page.evaluate(() => window.Monitorio.captureMessage('wire check'));
   await flush();
 
   assert.equal(sink.requests.length, 1, 'one request, so no CORS preflight either');
@@ -44,7 +44,7 @@ test('item length counts UTF-8 bytes, not characters', async (t) => {
   await init();
 
   const message = 'café ☃ \u{1F600} 日本語';
-  await page.evaluate((text) => window.Cronitor.captureMessage(text), message);
+  await page.evaluate((text) => window.Monitorio.captureMessage(text), message);
   await flush();
 
   // parseEnvelope() already checked that `length` bytes are followed by exactly one newline.
@@ -58,7 +58,7 @@ test('event carries platform, sdk, environment, request and browser contexts', a
   await init({ release: 'web@1.2.3', environment: 'staging' });
 
   const before = Date.now() / 1000;
-  await page.evaluate(() => window.Cronitor.captureException(new Error('shape')));
+  await page.evaluate(() => window.Monitorio.captureException(new Error('shape')));
   await flush();
   const after = Date.now() / 1000;
 
@@ -106,7 +106,7 @@ test('defaults: environment is production and no release is sent', async (t) => 
   const { page, sink, init, flush } = await suite.open(t);
   await init();
 
-  await page.evaluate(() => window.Cronitor.captureMessage('defaults'));
+  await page.evaluate(() => window.Monitorio.captureMessage('defaults'));
   await flush();
 
   const [event] = sink.events;
@@ -125,10 +125,10 @@ test('sends the referrer of the page as a Referer header', async (t) => {
     document.body.appendChild(link);
   });
   await Promise.all([page.waitForURL(`${site.url}/?from=link`), page.click('#next-page')]);
-  await page.waitForFunction(() => Boolean(window.Cronitor));
+  await page.waitForFunction(() => Boolean(window.Monitorio));
   await init();
 
-  await page.evaluate(() => window.Cronitor.captureMessage('after navigation'));
+  await page.evaluate(() => window.Monitorio.captureMessage('after navigation'));
   await flush();
 
   const [event] = sink.events;
@@ -148,11 +148,11 @@ async function openAfterResetPage(t, options) {
     document.body.appendChild(link);
   });
   await Promise.all([page.waitForURL(/email=PAGEVALUE/), page.click('#next-page')]);
-  await page.waitForFunction(() => Boolean(window.Cronitor));
+  await page.waitForFunction(() => Boolean(window.Monitorio));
   assert.match(await page.evaluate(() => document.referrer), /reset_token=RESETSECRET/);
   await init(options);
 
-  await page.evaluate(() => window.Cronitor.captureMessage('after the reset page'));
+  await page.evaluate(() => window.Monitorio.captureMessage('after the reset page'));
   await flush();
   return { envelope: sink.envelopes[0], site };
 }
@@ -187,8 +187,8 @@ test('default PII: no user, no IP address, no cookies and no storage leave the p
   await init();
 
   await page.evaluate(() => {
-    window.Cronitor.captureException(new Error('pii check'));
-    window.Cronitor.captureMessage('pii check message');
+    window.Monitorio.captureException(new Error('pii check'));
+    window.Monitorio.captureMessage('pii check message');
   });
   await flush();
 
@@ -209,8 +209,8 @@ test('accepts a DSN instead of ingestKey and ingestUrl', async (t) => {
   const { page, sink, flush } = await suite.open(t);
   await page.evaluate(
     ([key, port]) => {
-      window.Cronitor.init({ dsn: `http://${key}@127.0.0.1:${port}/1` });
-      window.Cronitor.captureMessage('via dsn');
+      window.Monitorio.init({ dsn: `http://${key}@127.0.0.1:${port}/1` });
+      window.Monitorio.captureMessage('via dsn');
     },
     [INGEST_KEY, sink.port],
   );
@@ -226,8 +226,8 @@ test('keeps a path prefix of ingestUrl in front of /e', async (t) => {
   const { page, sink, flush } = await suite.open(t);
   await page.evaluate(
     ([key, base]) => {
-      window.Cronitor.init({ ingestKey: key, ingestUrl: `${base}/proxy/errors/` });
-      window.Cronitor.captureMessage('via prefix');
+      window.Monitorio.init({ ingestKey: key, ingestUrl: `${base}/proxy/errors/` });
+      window.Monitorio.captureMessage('via prefix');
     },
     [INGEST_KEY, sink.url],
   );
@@ -241,9 +241,9 @@ test('an invalid ingest key disables the SDK with one warning and installs nothi
 
   const result = await page.evaluate((base) => {
     const natives = [window.fetch, window.setTimeout, console.error, EventTarget.prototype.addEventListener];
-    const client = window.Cronitor.init({ ingestKey: 'not-a-key', ingestUrl: base });
-    const eventId = window.Cronitor.captureException(new Error('never sent'));
-    const messageId = window.Cronitor.captureMessage('never sent');
+    const client = window.Monitorio.init({ ingestKey: 'not-a-key', ingestUrl: base });
+    const eventId = window.Monitorio.captureException(new Error('never sent'));
+    const messageId = window.Monitorio.captureMessage('never sent');
     return {
       enabled: client.enabled,
       eventId,
@@ -257,7 +257,7 @@ test('an invalid ingest key disables the SDK with one warning and installs nothi
   }, sink.url);
   assert.deepEqual(result, { enabled: false, eventId: null, messageId: null, untouched: true });
 
-  assert.equal(await page.evaluate(() => window.Cronitor.flush()), true);
+  assert.equal(await page.evaluate(() => window.Monitorio.flush()), true);
   assert.equal(sink.requests.length, 0);
   const warnings = consoleMessages.filter((m) => m.type === 'warning');
   assert.equal(warnings.length, 1);
@@ -270,12 +270,12 @@ test('enabled: false sends nothing and logs nothing', async (t) => {
   await init({ enabled: false });
 
   const ids = await page.evaluate(() => [
-    window.Cronitor.captureException(new Error('disabled')),
-    window.Cronitor.captureMessage('disabled'),
-    window.Cronitor.lastEventId(),
+    window.Monitorio.captureException(new Error('disabled')),
+    window.Monitorio.captureMessage('disabled'),
+    window.Monitorio.lastEventId(),
   ]);
   assert.deepEqual(ids, [null, null, null]);
-  assert.equal(await page.evaluate(() => window.Cronitor.flush()), true);
+  assert.equal(await page.evaluate(() => window.Monitorio.flush()), true);
   assert.equal(sink.requests.length, 0);
   assert.deepEqual(consoleMessages, []);
 });
@@ -284,7 +284,7 @@ test('calls made before init() are safe no-ops', async (t) => {
   const { page, sink, pageErrors } = await suite.open(t);
 
   const result = await page.evaluate(async () => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setUser({ id: 'u1' });
     C.setTag('a', 'b');
     C.addBreadcrumb({ message: 'early' });

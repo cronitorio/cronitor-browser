@@ -27,7 +27,7 @@
 //   --list               Print the scenario ids of the major and exit.
 //
 // Nothing here talks to another machine except `npm install` (the registry)
-// and nothing is sent to a real Cronitor host.
+// and nothing is sent to a real Monitor.io host.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -254,7 +254,7 @@ async function main() {
     return 0;
   }
 
-  const workDir = args.workDir ?? fs.mkdtempSync(path.join(os.tmpdir(), `cronitor-browser-next${row.next}-`));
+  const workDir = args.workDir ?? fs.mkdtempSync(path.join(os.tmpdir(), `monitorio-browser-next${row.next}-`));
   if (isInside(workDir, root)) {
     throw new Error(`--work-dir must be outside the repository (${root}): Next.js would pick up its files`);
   }
@@ -278,10 +278,10 @@ async function main() {
     const appEnv = {
       ...process.env,
       NEXT_TELEMETRY_DISABLED: '1',
-      CRONITOR_INGEST_KEY: INGEST_KEY,
-      CRONITOR_INGEST_URL: sink.url,
-      NEXT_PUBLIC_CRONITOR_INGEST_KEY: INGEST_KEY,
-      NEXT_PUBLIC_CRONITOR_INGEST_URL: sink.url,
+      MONITORIO_INGEST_KEY: INGEST_KEY,
+      MONITORIO_INGEST_URL: sink.url,
+      NEXT_PUBLIC_MONITORIO_INGEST_KEY: INGEST_KEY,
+      NEXT_PUBLIC_MONITORIO_INGEST_URL: sink.url,
       NEXT_PUBLIC_RELEASE: RELEASE,
     };
     // `next build` and `next start` choose NODE_ENV themselves, and npm must

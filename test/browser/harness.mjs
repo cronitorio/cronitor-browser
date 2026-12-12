@@ -211,10 +211,10 @@ function describeEvent(event) {
   return exc ? `${exc.type}: ${exc.value}` : `message ${JSON.stringify(event.message)}`;
 }
 
-// Set CRONITOR_ENVELOPE_DIR to keep every captured request as `<name>.envelope` plus
+// Set MONITORIO_ENVELOPE_DIR to keep every captured request as `<name>.envelope` plus
 // `<name>.meta.json` (method, path, query, headers), ready to replay against an ingest server.
 function saveCapture(label, index, record) {
-  const dir = process.env.CRONITOR_ENVELOPE_DIR;
+  const dir = process.env.MONITORIO_ENVELOPE_DIR;
   if (!dir) return;
   const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
   const stem = path.join(dir, index > 1 ? `${slug}.${index}` : slug);
@@ -257,7 +257,7 @@ export function useBrowser({ mounts, routes } = {}) {
     await suite.site?.close();
   });
 
-  suite.open = async (t, { path: pagePath = '/', ready = () => Boolean(window.Cronitor) } = {}) => {
+  suite.open = async (t, { path: pagePath = '/', ready = () => Boolean(window.Monitorio) } = {}) => {
     const sink = await startSink({ label: t.name });
     const context = await suite.browser.newContext();
     context.setDefaultTimeout(WAIT_MS);
@@ -293,7 +293,7 @@ export function useBrowser({ mounts, routes } = {}) {
       site: suite.site,
       pageErrors,
       consoleMessages,
-      /** `Cronitor.init` with the sink as ingest host. Options must be serializable. */
+      /** `Monitorio.init` with the sink as ingest host. Options must be serializable. */
       init: (options = {}) => initSdk(page, sink, options),
       /** Waits until everything the SDK has in flight was answered by the sink. */
       flush: () => flushSdk(page),
@@ -325,14 +325,14 @@ export function useBrowser({ mounts, routes } = {}) {
 export function initSdk(page, sink, options = {}) {
   return page.evaluate(
     ([ingestKey, ingestUrl, extra]) => {
-      window.Cronitor.init({ ingestKey, ingestUrl, ...extra });
+      window.Monitorio.init({ ingestKey, ingestUrl, ...extra });
     },
     [INGEST_KEY, sink.url, options],
   );
 }
 
 export async function flushSdk(page) {
-  const drained = await page.evaluate(() => window.Cronitor.flush(5000));
+  const drained = await page.evaluate(() => window.Monitorio.flush(5000));
   assert.equal(drained, true, 'flush() drained before its timeout');
 }
 
@@ -345,7 +345,7 @@ let markers = 0;
  */
 export async function settle({ page, sink }) {
   const text = `test marker ${++markers}`;
-  await page.evaluate((message) => window.Cronitor.captureMessage(message, 'debug'), text);
+  await page.evaluate((message) => window.Monitorio.captureMessage(message, 'debug'), text);
   await flushSdk(page);
   const isMarker = (event) => /^test marker \d+$/.test(event.message || '');
   assert.equal(sink.events.filter((event) => event.message === text).length, 1, 'the marker event arrived');

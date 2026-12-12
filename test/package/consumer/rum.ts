@@ -1,20 +1,20 @@
 // A strict TypeScript consumer of `@monitorio/browser/rum`, as in a migration from
 // `@cronitorio/cronitor-rum`: the same calls with another import.
-import * as Cronitor from '@monitorio/browser/rum';
-import type { CronitorRUMConfig, CronitorRUMEvent } from '@monitorio/browser/rum';
+import * as Monitorio from '@monitorio/browser/rum';
+import type { MonitorioRUMConfig, MonitorioRUMEvent } from '@monitorio/browser/rum';
 
-const options: CronitorRUMConfig = {
+const options: MonitorioRUMConfig = {
   environment: 'production',
   trackMode: 'history',
   includeURLQueryParams: ['tab'],
   includeURLFragment: false,
 };
-Cronitor.load('client-key', options);
-Cronitor.config({ debug: true });
-Cronitor.track('Pageview');
+Monitorio.load('client-key', options);
+Monitorio.config({ debug: true });
+Monitorio.track('Pageview');
 
-const dimensions: Partial<CronitorRUMEvent> = { url: 'https://example.com/pricing' };
-Cronitor.track('SignupClicked', dimensions);
+const dimensions: Partial<MonitorioRUMEvent> = { url: 'https://example.com/pricing' };
+Monitorio.track('SignupClicked', dimensions);
 
 // @ts-expect-error trackMode is one of three strings
-Cronitor.load('client-key', { trackMode: 'always' });
+Monitorio.load('client-key', { trackMode: 'always' });

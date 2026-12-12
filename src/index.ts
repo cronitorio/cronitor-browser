@@ -2,13 +2,13 @@ import type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
+  MonitorioBrowserOptions,
   EventHint,
   SeverityLevel,
   User,
 } from './types.js';
 import {
-  CronitorClient,
+  MonitorioClient,
   getActiveClient,
   getCapturedEventId,
   markCaptured,
@@ -17,12 +17,12 @@ import {
 } from './client.js';
 import type { Scope } from './scope.js';
 
-export function init(options: CronitorBrowserOptions = {}): CronitorClient {
+export function init(options: MonitorioBrowserOptions = {}): MonitorioClient {
   const prev = getActiveClient();
   if (prev) {
     prev.teardown();
   }
-  const client = new CronitorClient(options);
+  const client = new MonitorioClient(options);
   setActiveClient(client);
   return client;
 }
@@ -120,13 +120,13 @@ export {
 };
 export { parseStack } from './stack.js';
 export { Scope } from './scope.js';
-export { CronitorClient } from './client.js';
+export { MonitorioClient } from './client.js';
 export type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   DebugImage,
   EventHint,
   ExceptionValue,

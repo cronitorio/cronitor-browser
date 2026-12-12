@@ -118,7 +118,7 @@ test('removeEventListener removes listeners added before init, after init and ac
   await ctx.page.evaluate(() => {
     window.button.removeEventListener('click', window.listeners.acrossReinit);
   });
-  await ctx.page.evaluate(() => window.Cronitor.close());
+  await ctx.page.evaluate(() => window.Monitorio.close());
   const calls = await ctx.page.evaluate(() => {
     window.button.removeEventListener('click', window.listeners.afterClose);
     window.button.click();
@@ -215,7 +215,7 @@ test('an error in the listener React uses in development is reported by who gets
   assert.deepEqual(await ctx.settle(), [], 'nothing is reported from the listener or from window.onerror');
 
   // What an error boundary does next: the error is not marked as reported.
-  await ctx.page.evaluate(() => window.Cronitor.captureException(window.renderError));
+  await ctx.page.evaluate(() => window.Monitorio.captureException(window.renderError));
   const events = await ctx.settle();
   assert.equal(events.length, 1);
   assert.equal(primaryException(events[0]).value, 'render failed in a development build');
@@ -282,7 +282,7 @@ test('close() hands every wrapped browser API back', async (t) => {
       return Object.keys(current).filter((name) => current[name] !== window.natives[name]);
     };
     const whileActive = compare();
-    await window.Cronitor.close();
+    await window.Monitorio.close();
     return { whileActive, afterClose: compare() };
   }, SNAPSHOT);
 
@@ -317,7 +317,7 @@ test('close() leaves a wrapper alone that the application installed on top', asy
       return sdkFetch.call(window, input, init);
     };
     window.fetch = appFetch;
-    await window.Cronitor.close();
+    await window.Monitorio.close();
     const response = await fetch('/api/ok');
     return { stillAppFetch: window.fetch === appFetch, status: response.status, calls };
   });
@@ -343,7 +343,7 @@ test('a callback registered before close() still runs after it, and its error is
       window.clicks += 1;
       window.app.throwError('thrown after close');
     });
-    await window.Cronitor.close();
+    await window.Monitorio.close();
   });
   await ctx.page.click('#save');
   await ctx.waitForPageErrors(1);
@@ -377,7 +377,7 @@ test('a timer started under an earlier init() still reports its error', async (t
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
       window.app.scheduleTimeout(() => window.app.throwError('old timer'));
-      window.Cronitor.init({ ingestKey, ingestUrl, environment: 'second' });
+      window.Monitorio.init({ ingestKey, ingestUrl, environment: 'second' });
     },
     [INGEST_KEY, ctx.sink.url],
   );

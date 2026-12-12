@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { injectDebugIds } from '../src/debug-ids';
 import { attachDebugMeta, resetDebugIdCache } from '../src/debug-ids-runtime';
-import type { CronitorEvent } from '../src/types';
+import type { MonitorioEvent } from '../src/types';
 
 describe('debug IDs', () => {
   it('injects deterministic debug IDs idempotently and shifts source map lines', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-'));
     try {
       const jsFile = path.join(tmp, 'app.js');
-      const originalJs = 'var ref=globalThis._cronitorDebugIds;function boom(){throw new Error("x")}\n//# sourceMappingURL=hashed-abc.js.map\n';
+      const originalJs = 'var ref=globalThis._monitorioDebugIds;function boom(){throw new Error("x")}\n//# sourceMappingURL=hashed-abc.js.map\n';
       const originalMap = {
         version: 3,
         file: 'app.js',
@@ -32,8 +32,8 @@ describe('debug IDs', () => {
 
       const afterFirstJs = fs.readFileSync(jsFile, 'utf8');
       const afterFirstMap = JSON.parse(fs.readFileSync(hashedMapFile, 'utf8'));
-      assert.ok(afterFirstJs.includes('_cronitorDebugIds'));
-      assert.ok(afterFirstJs.indexOf('_cronitorDebugIds') < afterFirstJs.indexOf('function boom'));
+      assert.ok(afterFirstJs.includes('_monitorioDebugIds'));
+      assert.ok(afterFirstJs.indexOf('_monitorioDebugIds') < afterFirstJs.indexOf('function boom'));
       assert.ok(afterFirstJs.includes(`//# debugId=${first[0].debugId}`));
       assert.equal(afterFirstMap.debugId, first[0].debugId);
       assert.equal(afterFirstMap.debug_id, first[0].debugId);
@@ -52,7 +52,7 @@ describe('debug IDs', () => {
   });
 
   it('preserves "use strict" prologues, hashbangs, and shifts sectioned source maps', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-strict-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-strict-'));
     try {
       const strictFile = path.join(tmp, 'strict.js');
       const cliFile = path.join(tmp, 'cli.cjs');
@@ -76,7 +76,7 @@ describe('debug IDs', () => {
 
       const strictOut = fs.readFileSync(strictFile, 'utf8');
       assert.ok(strictOut.startsWith('"use strict";!function()'));
-      assert.ok(strictOut.indexOf('_cronitorDebugIds') < strictOut.indexOf('export const x'));
+      assert.ok(strictOut.indexOf('_monitorioDebugIds') < strictOut.indexOf('export const x'));
       assert.ok(strictOut.indexOf('//# sourceMappingURL=') < strictOut.indexOf('//# debugId='));
       const strictMap = JSON.parse(fs.readFileSync(strictFile + '.map', 'utf8'));
       assert.equal(strictMap.sections[0].offset.line, 1);
@@ -84,7 +84,7 @@ describe('debug IDs', () => {
 
       const cliOut = fs.readFileSync(cliFile, 'utf8');
       assert.ok(cliOut.startsWith('#!/usr/bin/env node\n"use strict";!function()'));
-      assert.ok(cliOut.indexOf('_cronitorDebugIds') < cliOut.indexOf('console.log'));
+      assert.ok(cliOut.indexOf('_monitorioDebugIds') < cliOut.indexOf('console.log'));
       assert.ok(cliOut.includes(`//# debugId=${results[1].debugId}`));
       const cliMap = JSON.parse(fs.readFileSync(cliFile + '.map', 'utf8'));
       assert.equal(cliMap.mappings, 'AAAA;;CCCC;EEEE');
@@ -94,7 +94,7 @@ describe('debug IDs', () => {
   });
 
   it('injects into a file that only names a debugId comment inside a string', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-'));
     try {
       const jsFile = path.join(tmp, 'docs.js');
       const inString = '00000000-0000-4000-8000-000000000000';
@@ -108,7 +108,7 @@ describe('debug IDs', () => {
       assert.equal(first.injected, true);
       assert.notEqual(first.debugId, inString);
       const injected = fs.readFileSync(jsFile, 'utf8');
-      assert.ok(injected.includes('_cronitorDebugIds'));
+      assert.ok(injected.includes('_monitorioDebugIds'));
       assert.ok(injected.endsWith(`//# debugId=${first.debugId}\n`));
       assert.equal(JSON.parse(fs.readFileSync(`${jsFile}.map`, 'utf8')).debug_id, first.debugId);
 
@@ -122,7 +122,7 @@ describe('debug IDs', () => {
   });
 
   it('warns about what it could not inject, one line for each reason', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-'));
     const warnings: string[] = [];
     const realWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
@@ -166,7 +166,7 @@ describe('debug IDs', () => {
   });
 
   it('resolves the trailing standalone sourceMappingURL comment even when earlier code contains one in a string', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-trail-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-trail-'));
     try {
       const jsFile = path.join(tmp, 'chunk.js');
       const mapFile = path.join(tmp, '0zzhash.js.map');
@@ -195,7 +195,7 @@ describe('debug IDs', () => {
   });
 
   it('refuses to follow sourceMappingURL outside rootDir and never mutates outside files', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-debug-id-root-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-debug-id-root-'));
     const warnings: string[] = [];
     const realWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
@@ -243,20 +243,24 @@ describe('debug IDs', () => {
     }
   });
 
-  it('attaches debug_meta from both _cronitorDebugIds and _sentryDebugIds', () => {
+  it('attaches debug_meta from _monitorioDebugIds, legacy _cronitorDebugIds, and _sentryDebugIds', () => {
     const g = globalThis as Record<string, unknown>;
+    const prevMonitorio = g._monitorioDebugIds;
     const prevCronitor = g._cronitorDebugIds;
     const prevSentry = g._sentryDebugIds;
     resetDebugIdCache();
     try {
-      g._cronitorDebugIds = {
+      g._monitorioDebugIds = {
         'Error\n    at https://app.example.com/static/a.js:1:10': '11111111-1111-4111-8111-111111111111',
+      };
+      g._cronitorDebugIds = {
+        'Error\n    at https://app.example.com/static/c.js:1:10': '33333333-3333-4333-8333-333333333333',
       };
       g._sentryDebugIds = {
         'Error\n    at https://app.example.com/static/b.js:1:10': '22222222-2222-4222-8222-222222222222',
       };
 
-      const event: CronitorEvent = {
+      const event: MonitorioEvent = {
         event_id: '0123456789abcdef0123456789abcdef',
         timestamp: 1700000000,
         level: 'error',
@@ -270,6 +274,7 @@ describe('debug IDs', () => {
                 frames: [
                   { filename: 'https://app.example.com/static/b.js', function: 'b', lineno: 2, colno: 1, in_app: true },
                   { filename: 'https://app.example.com/static/a.js', function: 'a', lineno: 5, colno: 3, in_app: true },
+                  { filename: 'https://app.example.com/static/c.js', function: 'c', lineno: 7, colno: 2, in_app: true },
                 ],
               },
             },
@@ -281,8 +286,10 @@ describe('debug IDs', () => {
       assert.deepEqual(event.debug_meta?.images, [
         { type: 'sourcemap', code_file: 'https://app.example.com/static/b.js', debug_id: '22222222-2222-4222-8222-222222222222' },
         { type: 'sourcemap', code_file: 'https://app.example.com/static/a.js', debug_id: '11111111-1111-4111-8111-111111111111' },
+        { type: 'sourcemap', code_file: 'https://app.example.com/static/c.js', debug_id: '33333333-3333-4333-8333-333333333333' },
       ]);
     } finally {
+      g._monitorioDebugIds = prevMonitorio;
       g._cronitorDebugIds = prevCronitor;
       g._sentryDebugIds = prevSentry;
       resetDebugIdCache();

@@ -43,7 +43,7 @@ function buildSnippet(debugId: string): string {
     '!function(){try{' +
     'var g="undefined"!=typeof globalThis?globalThis:"undefined"!=typeof window?window:"undefined"!=typeof self?self:{};' +
     'var s=(new g.Error).stack;' +
-    `s&&(g._cronitorDebugIds=g._cronitorDebugIds||{},g._cronitorDebugIds[s]=${JSON.stringify(debugId)})` +
+    `s&&(g._monitorioDebugIds=g._monitorioDebugIds||{},g._monitorioDebugIds[s]=${JSON.stringify(debugId)})` +
     '}catch(e){}}();'
   );
 }
@@ -328,7 +328,7 @@ function injectOneFile(
     return skip('its source map is not valid JSON');
   }
 
-  // Idempotence: check the TC39 debugId comment (not bare _cronitorDebugIds, which appears inside the SDK runtime itself).
+  // Idempotence: check the TC39 debugId comment (not bare _monitorioDebugIds, which appears inside the SDK runtime itself).
   const existingComment = EXISTING_DEBUG_ID_RE.exec(jsContent);
   if (existingComment) {
     const existingId = existingComment[1];
@@ -458,9 +458,9 @@ export interface EsbuildLikePlugin {
 /**
  * esbuild plugin that injects debug IDs into emitted JS files and source maps on build completion.
  */
-export function cronitorDebugIds(): EsbuildLikePlugin {
+export function monitorioDebugIds(): EsbuildLikePlugin {
   return {
-    name: 'cronitor-debug-ids',
+    name: 'monitorio-debug-ids',
     setup(build) {
       build.onEnd((result) => {
         if (result.errors && result.errors.length > 0) return;

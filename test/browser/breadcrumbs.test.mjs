@@ -41,7 +41,7 @@ test('console calls become breadcrumbs and still reach the console', async (t) =
     console.log('log line', 42, { cart: [1, 2] });
     console.warn('warn line');
     console.error('error line', new Error('logged error'));
-    window.Cronitor.captureMessage('after console');
+    window.Monitorio.captureMessage('after console');
   });
   const [event] = await ctx.settle();
 
@@ -74,7 +74,7 @@ test('a click becomes a ui.click breadcrumb with a selector for the target', asy
   await ctx.init();
 
   await ctx.page.click('#save');
-  await ctx.page.evaluate(() => window.Cronitor.captureMessage('after click'));
+  await ctx.page.evaluate(() => window.Monitorio.captureMessage('after click'));
   const [event] = await ctx.settle();
 
   assert.deepEqual(
@@ -88,7 +88,7 @@ test('typing becomes one ui.input breadcrumb and the typed value is never sent',
   await ctx.init();
 
   await ctx.page.locator('#secret').pressSequentially('hunter2-PASSWORD');
-  await ctx.page.evaluate(() => window.Cronitor.captureMessage('after typing'));
+  await ctx.page.evaluate(() => window.Monitorio.captureMessage('after typing'));
   await ctx.settle();
 
   const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'after typing');
@@ -115,7 +115,7 @@ test('fetch calls become http breadcrumbs with method, URL and status', async (t
     } catch (error) {
       message = `${error.name}: ${error.message}`;
     }
-    window.Cronitor.captureMessage('after fetch');
+    window.Monitorio.captureMessage('after fetch');
     return message;
   }, refused);
   const [event] = await ctx.settle();
@@ -152,7 +152,7 @@ test('XMLHttpRequest calls become http breadcrumbs with method, URL and status',
     await request('post', '/api/missing');
     await request('GET', '/api/fail');
     await request('GET', refusedUrl);
-    window.Cronitor.captureMessage('after xhr');
+    window.Monitorio.captureMessage('after xhr');
   }, refused);
   const [event] = await ctx.settle();
 
@@ -182,7 +182,7 @@ test('history and hash changes become navigation breadcrumbs', async (t) => {
     const hashed = window.app.nextWindowEvent('hashchange');
     location.hash = 'details';
     await hashed;
-    window.Cronitor.captureMessage('after navigation');
+    window.Monitorio.captureMessage('after navigation');
   });
   const [event] = await ctx.settle();
 
@@ -206,7 +206,7 @@ test('addBreadcrumb records what the application passes and stamps the time', as
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.addBreadcrumb({ category: 'cart', message: 'added item', level: 'info', data: { sku: 'A-1' } });
     C.addBreadcrumb({ message: 'with own time', timestamp: 1700000000 });
     C.captureMessage('first');
@@ -229,7 +229,7 @@ test('beforeBreadcrumb can change or drop a breadcrumb; a throwing hook drops it
 
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       window.hints = [];
       C.init({
         ingestKey,
@@ -250,7 +250,7 @@ test('beforeBreadcrumb can change or drop a breadcrumb; a throwing hook drops it
   );
   await ctx.page.evaluate(async () => {
     await fetch('/api/ok?token=SECRET-TOKEN');
-    window.Cronitor.captureMessage('after hook');
+    window.Monitorio.captureMessage('after hook');
   });
   await ctx.settle();
 
@@ -270,7 +270,7 @@ test('beforeBreadcrumb is not called again for what the hook itself logs or reco
 
   const hookCalls = await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       let calls = 0;
       C.init({
         ingestKey,
@@ -310,7 +310,7 @@ test('beforeBreadcrumb is not called again for a request the hook itself makes',
 
   const counts = await ctx.page.evaluate(
     async ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       const requests = [];
       let calls = 0;
       C.init({
@@ -352,7 +352,7 @@ test('what beforeSend logs or requests is no breadcrumb and no event', async (t)
 
   await ctx.page.evaluate(
     async ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       const requests = [];
       C.init({
         ingestKey,
@@ -392,8 +392,8 @@ for (const [label, option, expected] of [
     await ctx.init(option === undefined ? {} : { maxBreadcrumbs: option });
 
     await ctx.page.evaluate(() => {
-      for (let i = 1; i <= 150; i++) window.Cronitor.addBreadcrumb({ message: `crumb ${i}` });
-      window.Cronitor.captureMessage('after many');
+      for (let i = 1; i <= 150; i++) window.Monitorio.addBreadcrumb({ message: `crumb ${i}` });
+      window.Monitorio.captureMessage('after many');
     });
     const [event] = await ctx.settle();
 
@@ -413,12 +413,12 @@ test("the SDK's own requests to the ingest host leave no breadcrumb", async (t) 
   await ctx.init();
 
   await ctx.page.evaluate(async () => {
-    window.Cronitor.captureMessage('one');
-    await window.Cronitor.flush();
-    window.Cronitor.captureMessage('two');
-    await window.Cronitor.flush();
+    window.Monitorio.captureMessage('one');
+    await window.Monitorio.flush();
+    window.Monitorio.captureMessage('two');
+    await window.Monitorio.flush();
     await fetch('/api/ok');
-    window.Cronitor.captureMessage('three');
+    window.Monitorio.captureMessage('three');
   });
   const { one, two, three } = byText(await ctx.settle());
 
@@ -440,7 +440,7 @@ test('a request the page itself makes to the ingest endpoint leaves no breadcrum
       xhr.send();
     });
     await fetch('/api/ok');
-    window.Cronitor.captureMessage('after three requests');
+    window.Monitorio.captureMessage('after three requests');
   }, ctx.sink.url);
   const [event] = await ctx.settle();
 
@@ -531,7 +531,7 @@ test('without sendDefaultPii no query value of a request or a navigation is reco
       xhr.send();
     });
     history.pushState({}, '', '/orders?customer=QVALUE5#tab?x=y');
-    window.Cronitor.captureMessage('after requests');
+    window.Monitorio.captureMessage('after requests');
   });
   await ctx.settle();
 
@@ -567,7 +567,7 @@ test('with sendDefaultPii query values of requests and navigations are kept, exc
       xhr.send();
     });
     history.pushState({}, '', '/orders?page=2&reset_token=SECRET4');
-    window.Cronitor.captureMessage('after requests');
+    window.Monitorio.captureMessage('after requests');
   });
   await ctx.settle();
 

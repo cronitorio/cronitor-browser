@@ -10,8 +10,8 @@ test('captureException(Error) sends a handled event and returns its id', async (
   await ctx.init();
 
   const ids = await ctx.page.evaluate(() => {
-    const id = window.Cronitor.captureException(window.app.makeError('saved by hand'));
-    return [id, window.Cronitor.lastEventId()];
+    const id = window.Monitorio.captureException(window.app.makeError('saved by hand'));
+    return [id, window.Monitorio.lastEventId()];
   });
   const events = await ctx.settle();
 
@@ -35,17 +35,17 @@ test('captureException applies the level, tags, extra and contexts of the hint',
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    window.Cronitor.captureException(window.app.makeError('with hint'), {
+    window.Monitorio.captureException(window.app.makeError('with hint'), {
       level: 'warning',
       tags: { area: 'checkout' },
       extra: { attempt: 3 },
       contexts: { order: { id: 42 } },
       mechanism: { type: 'custom.retry', handled: false },
     });
-    window.Cronitor.captureException(window.app.makeError('with capture context'), {
+    window.Monitorio.captureException(window.app.makeError('with capture context'), {
       captureContext: { level: 'fatal', tags: { area: 'cart' }, fingerprint: ['cart', 'total'], transaction: '/cart' },
     });
-    window.Cronitor.captureException(window.app.makeError('plain'));
+    window.Monitorio.captureException(window.app.makeError('plain'));
   });
   const events = await ctx.settle();
   assert.equal(events.length, 3);
@@ -80,7 +80,7 @@ for (const [label, expression, value] of [
     await ctx.init();
 
     await ctx.page.evaluate((source) => {
-      window.Cronitor.captureException(new Function(`return ${source}`)());
+      window.Monitorio.captureException(new Function(`return ${source}`)());
     }, expression);
     const events = await ctx.settle();
 
@@ -101,7 +101,7 @@ test('captureException accepts an error-like object from another realm', async (
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
     const foreign = new frame.contentWindow.RangeError('from an iframe');
-    window.Cronitor.captureException(foreign);
+    window.Monitorio.captureException(foreign);
   });
   const [event] = await ctx.settle();
 
@@ -115,8 +115,8 @@ test('captureMessage sends a message event with level info and no stack trace', 
   await ctx.init();
 
   const ids = await ctx.page.evaluate(() => {
-    const id = window.Cronitor.captureMessage('Checkout slow for order 42');
-    return [id, window.Cronitor.lastEventId()];
+    const id = window.Monitorio.captureMessage('Checkout slow for order 42');
+    return [id, window.Monitorio.lastEventId()];
   });
   const events = await ctx.settle();
 
@@ -135,7 +135,7 @@ test('captureMessage takes each level, as a string or in a context object', asyn
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     for (const level of ['fatal', 'error', 'warning', 'info', 'debug']) C.captureMessage(`as string ${level}`, level);
     C.captureMessage('alias warn', 'warn');
     C.captureMessage('unknown level', 'loud');
@@ -177,9 +177,9 @@ test('captureMessage cuts a long message to 4000 characters and ignores null', a
   await ctx.init();
 
   const ids = await ctx.page.evaluate(() => [
-    window.Cronitor.captureMessage('x'.repeat(10_000)),
-    window.Cronitor.captureMessage(null),
-    window.Cronitor.captureMessage(undefined),
+    window.Monitorio.captureMessage('x'.repeat(10_000)),
+    window.Monitorio.captureMessage(null),
+    window.Monitorio.captureMessage(undefined),
   ]);
   const events = await ctx.settle();
 
@@ -196,7 +196,7 @@ test('an exception type and value are cut to 128 and 4000 characters', async (t)
   await ctx.page.evaluate(() => {
     const error = new Error('m'.repeat(10_000));
     error.name = 'N'.repeat(500);
-    window.Cronitor.captureException(error);
+    window.Monitorio.captureException(error);
   });
   const [event] = await ctx.settle();
 
@@ -214,7 +214,7 @@ test('a stack deeper than 50 frames keeps the 25 oldest and the 25 newest', asyn
       if (depth === 0) return window.app.makeError('deep');
       return recurse(depth - 1);
     }
-    window.Cronitor.captureException(recurse(200));
+    window.Monitorio.captureException(recurse(200));
   });
   const [event] = await ctx.settle();
 
@@ -230,7 +230,7 @@ test('every event gets its own id', async (t) => {
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    for (let i = 0; i < 20; i++) window.Cronitor.captureMessage(`message ${i}`);
+    for (let i = 0; i < 20; i++) window.Monitorio.captureMessage(`message ${i}`);
   });
   const events = await ctx.settle();
 

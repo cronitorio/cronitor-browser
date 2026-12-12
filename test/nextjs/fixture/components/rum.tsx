@@ -8,7 +8,7 @@ import { useMonitorio } from '@monitorio/browser/nextjs/rum';
 // the local sink. The scenario id stays in the URL of each event, so the runner finds them.
 export function Rum() {
   useMonitorio('c'.repeat(32), {
-    ingestionHost: process.env.NEXT_PUBLIC_CRONITOR_INGEST_URL,
+    ingestionHost: process.env.NEXT_PUBLIC_MONITORIO_INGEST_URL,
     includeURLQueryParams: ['case'],
     autoTrackCoreWebVitals: false,
     // As from an optional prop or variable: the hook keeps its default, 'history'.

@@ -73,11 +73,11 @@ export async function startRumSink() {
 }
 
 /**
- * Opens the RUM fixture page with a RUM sink. `load(options)` calls `CronitorRum.load` with
+ * Opens the RUM fixture page with a RUM sink. `load(options)` calls `MonitorioRum.load` with
  * the sink as ingestion host. `debug: true` is the default here because the SDK does not
  * collect from an automated browser (`navigator.webdriver`) unless debug mode is on.
  */
-export async function openRum(suite, t, { path = '/rum.html', referer, ready = () => Boolean(window.CronitorRum) } = {}) {
+export async function openRum(suite, t, { path = '/rum.html', referer, ready = () => Boolean(window.MonitorioRum) } = {}) {
   const rum = await startRumSink();
   t.after(() => rum.close());
   // A page that configures itself (the script-tag snippet) needs the address of the sink.
@@ -102,7 +102,7 @@ export async function openRum(suite, t, { path = '/rum.html', referer, ready = (
     load: (options = {}) =>
       ctx.page.evaluate(
         ([clientKey, ingestionHost, extra]) => {
-          window.CronitorRum.load(clientKey, { ingestionHost, debug: true, ...extra });
+          window.MonitorioRum.load(clientKey, { ingestionHost, debug: true, ...extra });
         },
         [CLIENT_KEY, rum.url, options],
       ),

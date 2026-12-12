@@ -238,7 +238,7 @@ function makeFakeWebpackCompiler(outputPath: string) {
 }
 
 function createFakeNextApp(nextVersion: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-nextcfg-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-nextcfg-'));
   const pkgDir = path.join(dir, 'node_modules', 'next');
   fs.mkdirSync(pkgDir, { recursive: true });
   fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'next', version: nextVersion }));
@@ -454,14 +454,14 @@ describe('flattenSourceMap', () => {
   });
 });
 
-describe('withCronitorConfig', () => {
+describe('withMonitorioConfig', () => {
   it('composes object, sync function, and async function configs without mutating inputs, and is a no-op in dev', async () => {
     const origCwd = process.cwd();
     const appDir = createFakeNextApp('16.5.1');
     process.chdir(appDir);
     try {
       const userObj: NextConfigObjectLike = { poweredByHeader: false };
-      const wrappedObj = withCronitorConfig(userObj, { appKey: APP_KEY, apiKey: API_KEY });
+      const wrappedObj = withMonitorioConfig(userObj, { appKey: APP_KEY, apiKey: API_KEY });
       assert.notEqual(wrappedObj, userObj);
       assert.equal(userObj.productionBrowserSourceMaps, undefined, 'user object not mutated');
       assert.equal(wrappedObj.productionBrowserSourceMaps, true);
@@ -469,14 +469,14 @@ describe('withCronitorConfig', () => {
       assert.equal(wrappedObj.webpack, undefined, 'Next >= 15.4 uses runAfterProductionCompile without touching webpack');
 
       // disable: true returns original untouched.
-      assert.equal(withCronitorConfig(userObj, { disable: true }), userObj);
+      assert.equal(withMonitorioConfig(userObj, { disable: true }), userObj);
 
       // Sync function config: dev phase returns user config untouched; prod phase wraps it.
       const syncFn = (phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
         ...defaultConfig,
         poweredByHeader: phase === 'phase-development-server',
       });
-      const wrappedSync = withCronitorConfig(syncFn, { appKey: APP_KEY, apiKey: API_KEY });
+      const wrappedSync = withMonitorioConfig(syncFn, { appKey: APP_KEY, apiKey: API_KEY });
       const devResult = wrappedSync('phase-development-server', { defaultConfig: {} });
       assert.equal(devResult.productionBrowserSourceMaps, undefined);
       assert.equal(devResult.compiler, undefined);
@@ -496,7 +496,7 @@ describe('withCronitorConfig', () => {
           },
         },
       });
-      const wrappedAsync = withCronitorConfig(asyncFn, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
+      const wrappedAsync = withMonitorioConfig(asyncFn, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
       const asyncDev = await wrappedAsync('phase-development-server', { defaultConfig: {} });
       assert.equal(asyncDev.productionBrowserSourceMaps, undefined);
 
@@ -522,7 +522,7 @@ describe('withCronitorConfig', () => {
           return { ...cfg, custom: true };
         },
       };
-      const wrapped = withCronitorConfig(userConfig, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
+      const wrapped = withMonitorioConfig(userConfig, { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, silent: true });
       assert.equal(wrapped.compiler, undefined);
       assert.equal(typeof wrapped.webpack, 'function');
 
@@ -637,7 +637,7 @@ describe('withCronitorConfig', () => {
     console.warn = (...args: unknown[]) => logs.push(args.join(' '));
 
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         { basePath: '/docs' },
         {
           appKey: APP_KEY,
@@ -713,7 +713,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => logs.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         { productionBrowserSourceMaps: true },
         {
           appKey: APP_KEY,
@@ -747,7 +747,7 @@ describe('withCronitorConfig', () => {
   it('ignores symlinks escaping <distDir>/static', async () => {
     const origCwd = process.cwd();
     const appDir = createFakeNextApp('16.5.1');
-    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-outside-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-outside-'));
     process.chdir(appDir);
 
     const outsideJs = path.join(outsideDir, 'secret.js');
@@ -784,7 +784,7 @@ describe('withCronitorConfig', () => {
     });
 
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         {
           appKey: APP_KEY,
@@ -829,7 +829,7 @@ describe('withCronitorConfig', () => {
     fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' }));
 
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         {
           appKey: APP_KEY,
@@ -875,7 +875,7 @@ describe('withCronitorConfig', () => {
     );
 
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         {
           appKey: APP_KEY,
@@ -918,7 +918,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = () => {};
     try {
-      const wrapped = withCronitorConfig({}, {});
+      const wrapped = withMonitorioConfig({}, {});
       await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
       const after = fs.readFileSync(jsPath, 'utf8');
       assert.ok(after.includes(code), 'code line preserved intact');
@@ -988,7 +988,7 @@ describe('withCronitorConfig', () => {
     try {
       // failOnError: false -> attempts both batches, warns once with summary, cleans up all maps.
       makeChunks(appDir);
-      const wrappedWarn = withCronitorConfig(
+      const wrappedWarn = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: false },
       );
@@ -1004,7 +1004,7 @@ describe('withCronitorConfig', () => {
       // failOnError: true -> attempts both batches, then throws.
       reqNum = 0;
       makeChunks(appDir);
-      const wrappedFail = withCronitorConfig(
+      const wrappedFail = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true },
       );
@@ -1062,7 +1062,7 @@ describe('withCronitorConfig', () => {
     });
 
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         { basePath: '/docs', assetPrefix: 'https://cdn.example.com' },
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
       );
@@ -1076,7 +1076,7 @@ describe('withCronitorConfig', () => {
         path.join(staticChunks, 'app.js.map'),
         JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' }),
       );
-      const wrappedPath = withCronitorConfig(
+      const wrappedPath = withMonitorioConfig(
         { basePath: '/docs', assetPrefix: 'https://cdn.example.com/app' },
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
       );
@@ -1090,7 +1090,7 @@ describe('withCronitorConfig', () => {
         path.join(staticChunks, 'app.js.map'),
         JSON.stringify({ version: 3, sources: ['app.ts'], names: [], mappings: 'AAAA' }),
       );
-      const wrappedRel = withCronitorConfig(
+      const wrappedRel = withMonitorioConfig(
         { basePath: '/docs', assetPrefix: '/app/' },
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
       );
@@ -1131,7 +1131,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true, silent: true },
       );
@@ -1175,7 +1175,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = () => {};
     try {
-      const wrapped = withCronitorConfig({}, {});
+      const wrapped = withMonitorioConfig({}, {});
       await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
       const after = fs.readFileSync(jsPath, 'utf8');
       assert.ok(after.includes(code), 'multi-line template literal preserved intact');
@@ -1220,7 +1220,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true, silent: true },
       );
@@ -1260,7 +1260,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, dryRun: true, failOnError: false },
       );
@@ -1307,7 +1307,7 @@ describe('withCronitorConfig', () => {
 
     try {
       // Infinity timeoutMs falls back to default rather than aborting after 1ms.
-      const wrappedOk = withCronitorConfig(
+      const wrappedOk = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: paddedKey, apiUrl: srv.url, timeoutMs: Infinity, failOnError: true, silent: true },
       );
@@ -1340,7 +1340,7 @@ describe('withCronitorConfig', () => {
   it('installs both hooks with a run-once guard when candidate Next.js versions disagree across layouts', async () => {
     const origCwd = process.cwd();
     const origArgv1 = process.argv[1];
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-hoisted-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-hoisted-'));
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const req = createRequire(path.join(repoRoot, 'package.json'));
     const esbuild = req('esbuild') as typeof import('esbuild');
@@ -1403,17 +1403,17 @@ describe('withCronitorConfig', () => {
       }
 
       const hoistedMod = (await import(pathToFileURL(hoistedEntry).href)) as {
-        withCronitorConfig: typeof withCronitorConfig;
+        withMonitorioConfig: typeof withMonitorioConfig;
       };
       const localMod = (await import(pathToFileURL(localEntry).href)) as {
-        withCronitorConfig: typeof withCronitorConfig;
+        withMonitorioConfig: typeof withMonitorioConfig;
       };
 
       // Layout (a): hoisted Next 14 beside module + project Next 16 in cwd -> both hooks installed, runs once.
       process.argv[1] = path.join(monoDir, 'tools', 'build.mjs');
       process.chdir(projectDir);
       let userRunAfterCalls = 0;
-      const layoutA = hoistedMod.withCronitorConfig(
+      const layoutA = hoistedMod.withMonitorioConfig(
         {
           compiler: {
             runAfterProductionCompile: async () => {
@@ -1454,7 +1454,7 @@ describe('withCronitorConfig', () => {
 
       // Layout (b): cwd root has Next 14 + module-local Next 16 -> both hooks installed, runs once.
       process.chdir(monoDir);
-      const layoutB = localMod.withCronitorConfig(
+      const layoutB = localMod.withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, silent: true },
       );
@@ -1477,7 +1477,7 @@ describe('withCronitorConfig', () => {
 
       // Non-next argv[1] + empty cwd -> single candidate (hoisted Next 14) picks webpack only.
       process.chdir(emptyDir);
-      const fallbackWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
+      const fallbackWrapped = hoistedMod.withMonitorioConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
       assert.equal(typeof fallbackWrapped.webpack, 'function');
       assert.equal(fallbackWrapped.compiler, undefined);
 
@@ -1488,7 +1488,7 @@ describe('withCronitorConfig', () => {
       fs.writeFileSync(fakeNext16Bin, '#!/usr/bin/env node\n');
       process.chdir(monoDir);
       process.argv[1] = fakeNext16Bin;
-      const argvWrapped = hoistedMod.withCronitorConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
+      const argvWrapped = hoistedMod.withMonitorioConfig({}, { appKey: APP_KEY, apiKey: API_KEY });
       assert.equal(typeof argvWrapped.compiler?.runAfterProductionCompile, 'function');
       assert.equal(argvWrapped.webpack, undefined);
     } finally {
@@ -1535,7 +1535,7 @@ describe('withCronitorConfig', () => {
 
     try {
       writeChunks();
-      const wrappedWarn = withCronitorConfig(
+      const wrappedWarn = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: false },
       );
@@ -1555,7 +1555,7 @@ describe('withCronitorConfig', () => {
       fs.chmodSync(path.join(staticChunks, 'b.js'), 0o644);
       writeChunks();
       uploadedNames.length = 0;
-      const wrappedFail = withCronitorConfig(
+      const wrappedFail = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: srv.url, failOnError: true },
       );
@@ -1599,7 +1599,7 @@ describe('withCronitorConfig', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig(
+      const wrapped = withMonitorioConfig(
         { productionBrowserSourceMaps: true },
         { uploadSourceMaps: false, failOnError: true },
       );
@@ -1639,7 +1639,7 @@ describe('withCronitorConfig', () => {
     const origFetch = globalThis.fetch;
     try {
       // Trimmed apiUrl uploads ..foo.js.map cleanly to the local server.
-      const wrappedTrimmed = withCronitorConfig(
+      const wrappedTrimmed = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: `  ${srv.url}/  `, failOnError: true, silent: true },
       );
@@ -1656,7 +1656,7 @@ describe('withCronitorConfig', () => {
         return new Response('{"data":[]}', { status: 201, headers: { 'Content-Type': 'application/json' } });
       }) as typeof fetch;
 
-      const wrappedBlank = withCronitorConfig(
+      const wrappedBlank = withMonitorioConfig(
         {},
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: '   \t\n ', failOnError: true, silent: true },
       );
@@ -1673,7 +1673,7 @@ describe('withCronitorConfig', () => {
   it('detects Next version from process.argv[1] when cwd has no next, and refuses to enable maps when version is unknown', () => {
     const origCwd = process.cwd();
     const origArgv1 = process.argv[1];
-    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-nonext-'));
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-nonext-'));
     const nextApp = createFakeNextApp('16.5.1');
     const fakeNextBinDir = path.join(nextApp, 'node_modules', 'next', 'dist', 'bin');
     fs.mkdirSync(fakeNextBinDir, { recursive: true });
@@ -1686,20 +1686,20 @@ describe('withCronitorConfig', () => {
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
       // Unknown version (empty cwd, argv[1] not in next): must NOT enable maps or add webpack hook.
-      const unknownWarn = withCronitorConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY });
+      const unknownWarn = withMonitorioConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY });
       assert.equal(unknownWarn.productionBrowserSourceMaps, undefined);
       assert.equal(unknownWarn.webpack, undefined);
       assert.equal(unknownWarn.compiler, undefined);
       assert.ok(warnings.some((w) => w.includes('could not detect Next.js version')));
 
       assert.throws(
-        () => withCronitorConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY, failOnError: true }),
+        () => withMonitorioConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY, failOnError: true }),
         /could not detect Next\.js version/,
       );
 
       // Running next binary in argv[1] resolves Next 16 even from an unrelated cwd.
       process.argv[1] = fakeNextBin;
-      const fromArgv = withCronitorConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY });
+      const fromArgv = withMonitorioConfig({ poweredByHeader: false }, { appKey: APP_KEY, apiKey: API_KEY });
       assert.equal(fromArgv.productionBrowserSourceMaps, true);
       assert.equal(typeof fromArgv.compiler?.runAfterProductionCompile, 'function');
       assert.equal(fromArgv.webpack, undefined);

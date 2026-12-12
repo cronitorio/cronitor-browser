@@ -16,7 +16,7 @@ const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const KEY = '0'.repeat(32);
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-browser-package-'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-browser-package-'));
 // `bare` holds the tarball only. `full` adds the optional peer (react) and what a TypeScript
 // consumer has, linked from this repository's node_modules so that nothing is downloaded.
 const bare = path.join(work, 'bare');
@@ -30,7 +30,7 @@ const EXPORTS = {
   '@monitorio/browser': [
     'init', 'captureException', 'captureMessage', 'setUser', 'setTag', 'setTags', 'setContext', 'setExtra',
     'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId', 'parseStack', 'Scope',
-    'CronitorClient',
+    'MonitorioClient',
   ],
   '@monitorio/browser/rum': ['load', 'config', 'track', 'captureError'],
   '@monitorio/browser/react': [
@@ -49,7 +49,7 @@ const EXPORTS = {
     'setExtra', 'setExtras', 'addBreadcrumb', 'withScope', 'flush', 'close', 'lastEventId',
   ],
   '@monitorio/browser/nextjs/config': ['withMonitorioConfig', 'withCronitorConfig'],
-  '@monitorio/browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'cronitorDebugIds', 'generateDebugId'],
+  '@monitorio/browser/debug-ids': ['injectDebugIds', 'injectNextDebugIds', 'monitorioDebugIds', 'generateDebugId'],
 };
 const NEEDS_REACT = ['@monitorio/browser/react', '@monitorio/browser/nextjs', '@monitorio/browser/nextjs/rum'];
 
@@ -286,24 +286,24 @@ test('init and capture work in plain Node without touching globals, and ErrorBou
     `
     import * as React from 'react';
     import { renderToString } from 'react-dom/server';
-    import * as Cronitor from '@monitorio/browser/react';
+    import * as Monitorio from '@monitorio/browser/react';
 
     const globalsBefore = [globalThis.fetch, globalThis.setTimeout, console.error];
     const sent = [];
-    Cronitor.init({
+    Monitorio.init({
       ingestKey: '${KEY}',
       ingestUrl: 'http://127.0.0.1:9',
       transport: (request) => { sent.push(JSON.parse(request.body.split('\\n')[2])); return { status: 200 }; },
     });
     const html = renderToString(
       React.createElement(
-        Cronitor.ErrorBoundary,
+        Monitorio.ErrorBoundary,
         { fallback: React.createElement('p', null, 'fallback') },
         React.createElement('main', null, 'server rendered'),
       ),
     );
-    const id = Cronitor.captureException(new Error('captured on the server'));
-    await Cronitor.flush();
+    const id = Monitorio.captureException(new Error('captured on the server'));
+    await Monitorio.flush();
     const globalsAfter = [globalThis.fetch, globalThis.setTimeout, console.error];
     process.stdout.write(JSON.stringify({
       html,

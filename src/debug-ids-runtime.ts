@@ -1,4 +1,4 @@
-import type { CronitorEvent, DebugImage } from './types.js';
+import type { MonitorioEvent, DebugImage } from './types.js';
 import { extractTopFilenameFromStack } from './stack.js';
 
 // Cache parsed stackKey -> resolved filename across events.
@@ -25,13 +25,14 @@ function collectRegistry(reg: unknown): void {
 
 export function getDebugIdMap(): Map<string, string> {
   const g = globalThis as Record<string, unknown>;
-  // Read Sentry's global first so _cronitorDebugIds takes precedence if both exist.
+  // Read Sentry's and legacy Cronitor globals first so _monitorioDebugIds takes precedence if multiple exist.
   collectRegistry(g._sentryDebugIds);
   collectRegistry(g._cronitorDebugIds);
+  collectRegistry(g._monitorioDebugIds);
   return filenameToDebugId;
 }
 
-export function attachDebugMeta(event: CronitorEvent): void {
+export function attachDebugMeta(event: MonitorioEvent): void {
   const values = event.exception?.values;
   if (!values || values.length === 0) return;
 

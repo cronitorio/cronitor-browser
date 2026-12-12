@@ -3,14 +3,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserTransport } from '../src/transport';
-import type { CronitorEvent } from '../src/types';
+import type { MonitorioEvent } from '../src/types';
 
 const KEEPALIVE_BYTES = 60 * 1024;
 
 interface SeenRequest {
   keepalive: boolean;
   bytes: number;
-  event: CronitorEvent;
+  event: MonitorioEvent;
 }
 
 function setup() {
@@ -55,7 +55,7 @@ function setup() {
 }
 
 let ids = 0;
-function makeEvent(overrides: Partial<CronitorEvent> = {}): CronitorEvent {
+function makeEvent(overrides: Partial<MonitorioEvent> = {}): MonitorioEvent {
   return {
     event_id: (++ids).toString(16).padStart(32, '0'),
     timestamp: 1700000000,

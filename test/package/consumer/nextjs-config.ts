@@ -46,12 +46,12 @@ const strictNextConfig: StrictNextConfig = {
   webpack: null,
 };
 
-export const strictObjectConfig: StrictNextConfig = withCronitorConfig(strictNextConfig, options);
+export const strictObjectConfig: StrictNextConfig = withMonitorioConfig(strictNextConfig, options);
 
 export const strictSyncFnConfig: (
   phase: string,
   context: { defaultConfig: StrictNextConfig },
-) => StrictNextConfig = withCronitorConfig(
+) => StrictNextConfig = withMonitorioConfig(
   (_phase: string, { defaultConfig }: { defaultConfig: StrictNextConfig }): StrictNextConfig => ({
     ...defaultConfig,
     poweredByHeader: false,
@@ -62,7 +62,7 @@ export const strictSyncFnConfig: (
 export const strictAsyncFnConfig: (
   phase: string,
   context: { defaultConfig: StrictNextConfig },
-) => Promise<StrictNextConfig> = withCronitorConfig(
+) => Promise<StrictNextConfig> = withMonitorioConfig(
   async (_phase: string, { defaultConfig }: { defaultConfig: StrictNextConfig }): Promise<StrictNextConfig> => ({
     ...defaultConfig,
     poweredByHeader: false,
@@ -70,7 +70,7 @@ export const strictAsyncFnConfig: (
   options,
 );
 
-export const syncFnConfig = withCronitorConfig(
+export const syncFnConfig = withMonitorioConfig(
   (_phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
     ...defaultConfig,
     poweredByHeader: false,
@@ -78,7 +78,7 @@ export const syncFnConfig = withCronitorConfig(
   options,
 );
 
-export const asyncFnConfig = withCronitorConfig(
+export const asyncFnConfig = withMonitorioConfig(
   async (_phase: string, { defaultConfig }: { defaultConfig: NextConfigObjectLike }) => ({
     ...defaultConfig,
     poweredByHeader: false,
@@ -87,4 +87,4 @@ export const asyncFnConfig = withCronitorConfig(
 );
 
 // @ts-expect-error timeoutMs must be a number
-withCronitorConfig(baseConfig, { timeoutMs: '30s' });
+withMonitorioConfig(baseConfig, { timeoutMs: '30s' });

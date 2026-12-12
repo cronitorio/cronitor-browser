@@ -9,12 +9,12 @@ import { pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
 import { DIST, FIXTURES, primaryException, runInlineScript, topFrame, useBrowser } from './harness.mjs';
 
-const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-browser-assets-'));
+const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-browser-assets-'));
 const suite = useBrowser({ mounts: { '/assets/': assets, '/dist/': DIST, '/': FIXTURES } });
 let debugId;
 
 before(async () => {
-  const { cronitorDebugIds } = await import(pathToFileURL(path.join(DIST, 'debug-ids.mjs')).href);
+  const { monitorioDebugIds } = await import(pathToFileURL(path.join(DIST, 'debug-ids.mjs')).href);
   await esbuild.build({
     entryPoints: [path.join(FIXTURES, 'bundled-entry.js')],
     bundle: true,
@@ -23,7 +23,7 @@ before(async () => {
     sourcemap: 'linked',
     outfile: path.join(assets, 'app.js'),
     alias: { '@monitorio/browser': path.join(DIST, 'index.mjs') },
-    plugins: [cronitorDebugIds()],
+    plugins: [monitorioDebugIds()],
     logLevel: 'warning',
   });
   debugId = JSON.parse(fs.readFileSync(path.join(assets, 'app.js.map'), 'utf8')).debugId;
@@ -83,5 +83,5 @@ test('the minified SDK still strips its own wrapper frames', async (t) => {
   const names = exception.stacktrace.frames.map((frame) => frame.function);
   // The timer callback and the function it calls. A third frame would be the SDK's wrapper.
   assert.equal(names.length, 2, names.join(', '));
-  assert.equal(names.some((name) => name.includes('__cronitor_')), false);
+  assert.equal(names.some((name) => name.includes('__monitorio_')), false);
 });

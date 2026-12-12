@@ -6,9 +6,9 @@ import {
   serializeEnvelope,
 } from '../src/protocol';
 import { BrowserTransport } from '../src/transport';
-import type { CronitorEvent, TransportRequest } from '../src/types';
+import type { MonitorioEvent, TransportRequest } from '../src/types';
 
-function makeEvent(overrides: Partial<CronitorEvent> = {}): CronitorEvent {
+function makeEvent(overrides: Partial<MonitorioEvent> = {}): MonitorioEvent {
   return {
     event_id: '0123456789abcdef0123456789abcdef',
     timestamp: 1700000000.123,

@@ -1,8 +1,8 @@
 {
-  "name": "cronitor-browser-nextjs-fixture",
+  "name": "monitorio-browser-nextjs-fixture",
   "version": "0.0.0",
   "private": true,
-  "description": "Real Next.js application used by scripts/test-nextjs.mjs. The runner copies it to a scratch directory and adds next, react and the packed cronitor-browser tarball.",
+  "description": "Real Next.js application used by scripts/test-nextjs.mjs. The runner copies it to a scratch directory and adds next, react and the packed @monitorio/browser tarball.",
   "scripts": {
     "build": "next build",
     "start": "next start"

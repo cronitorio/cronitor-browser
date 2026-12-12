@@ -18,12 +18,12 @@ import {
   _getCapturedEventId,
   _markCaptured,
   _wasCaptured,
-  type CronitorBrowserOptions,
-  type CronitorClient,
+  type MonitorioBrowserOptions,
+  type MonitorioClient,
   type Scope,
 } from './index.js';
 
-function registerReactContext(client: CronitorClient | null): void {
+function registerReactContext(client: MonitorioClient | null): void {
   if (!client) return;
   client.addIntegrationName('React');
   if (React.version) {
@@ -31,7 +31,7 @@ function registerReactContext(client: CronitorClient | null): void {
   }
 }
 
-export function init(options: CronitorBrowserOptions = {}): CronitorClient {
+export function init(options: MonitorioBrowserOptions = {}): MonitorioClient {
   const client = coreInit(options);
   registerReactContext(client);
   return client;
@@ -220,8 +220,8 @@ export type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   DebugImage,
   EventHint,
   ExceptionValue,

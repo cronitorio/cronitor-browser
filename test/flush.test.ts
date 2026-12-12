@@ -1,17 +1,17 @@
 // flush() and close() settle in bounded time, also when a beforeSend hook never settles.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CronitorClient } from '../src/client';
-import type { CronitorBrowserOptions, TransportRequest } from '../src/types';
+import { MonitorioClient } from '../src/client';
+import type { MonitorioBrowserOptions, TransportRequest } from '../src/types';
 
 const GENEROUS_MS = 5000;
 
-function makeClient(options: CronitorBrowserOptions, hookTimeoutMs?: number) {
+function makeClient(options: MonitorioBrowserOptions, hookTimeoutMs?: number) {
   const sent: TransportRequest[] = [];
   const warnings: string[] = [];
   const realWarn = console.warn;
   console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
-  const client = new CronitorClient(
+  const client = new MonitorioClient(
     {
       ingestKey: '0123456789abcdef0123456789abcdef',
       ingestUrl: 'http://127.0.0.1:9',

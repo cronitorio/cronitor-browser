@@ -73,7 +73,7 @@ export interface SdkInfo {
   packages?: Array<{ name: string; version: string }>;
 }
 
-export interface CronitorEvent {
+export interface MonitorioEvent {
   event_id: string;
   timestamp: number;
   level: SeverityLevel;
@@ -123,7 +123,7 @@ export interface TransportRequest {
   url: string;
   body: string;
   headers: Record<string, string>;
-  event: CronitorEvent;
+  event: MonitorioEvent;
 }
 
 export interface TransportResponse {
@@ -133,14 +133,14 @@ export interface TransportResponse {
 
 export type TransportFn = (request: TransportRequest) => Promise<TransportResponse | void> | TransportResponse | void;
 
-export interface CronitorBrowserOptions {
+export interface MonitorioBrowserOptions {
   ingestKey?: string;
   ingestUrl?: string;
   dsn?: string;
   release?: string;
   environment?: string;
   sampleRate?: number;
-  beforeSend?: (event: CronitorEvent, hint: EventHint) => CronitorEvent | null | Promise<CronitorEvent | null>;
+  beforeSend?: (event: MonitorioEvent, hint: EventHint) => MonitorioEvent | null | Promise<MonitorioEvent | null>;
   beforeBreadcrumb?: (breadcrumb: Breadcrumb, hint?: BreadcrumbHint) => Breadcrumb | null;
   ignoreErrors?: Array<string | RegExp>;
   ignoreErrorsDefaults?: boolean;

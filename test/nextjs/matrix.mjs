@@ -25,7 +25,7 @@ export const FEATURES = {
     'apart on its own there',
   clientEntryOnEdge:
     'the webpack build of Next.js 14 and 15 refuses an Edge route handler that imports the client entry ' +
-    "(`cronitor-browser/nextjs`): \"'Component' is not exported from 'react'\", because the entry includes " +
+    "(`@monitorio/browser/nextjs`): \"'Component' is not exported from 'react'\", because the entry includes " +
     'the React error boundary and server code gets the React build without `Component`. The mistake cannot ' +
     'reach a running server there',
 };

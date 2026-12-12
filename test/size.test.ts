@@ -3,9 +3,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_EVENT_BYTES, serializeEvent } from '../src/serialize';
 import { BrowserTransport } from '../src/transport';
-import type { Breadcrumb, CronitorEvent, StackFrame, TransportRequest } from '../src/types';
+import type { Breadcrumb, MonitorioEvent, StackFrame, TransportRequest } from '../src/types';
 
-function makeEvent(overrides: Partial<CronitorEvent> = {}): CronitorEvent {
+function makeEvent(overrides: Partial<MonitorioEvent> = {}): MonitorioEvent {
   return {
     event_id: '0123456789abcdef0123456789abcdef',
     timestamp: 1700000000.123,
@@ -38,7 +38,7 @@ function frames(count: number, chars: number): StackFrame[] {
   }));
 }
 
-function serialize(event: CronitorEvent): { event: CronitorEvent; bytes: number } {
+function serialize(event: MonitorioEvent): { event: MonitorioEvent; bytes: number } {
   const { json, bytes } = serializeEvent(event);
   assert.equal(bytes, Buffer.byteLength(json, 'utf8'), 'the reported size is the size of the JSON');
   return { event: JSON.parse(json), bytes };
@@ -165,7 +165,7 @@ describe('event size', () => {
   });
 
   it('never returns more than the limit for an event it can trim', () => {
-    const shapes: Array<Partial<CronitorEvent>> = [
+    const shapes: Array<Partial<MonitorioEvent>> = [
       { tags: wide(200, 4000), user: wide(200, 4000), fingerprint: Object.values(wide(200, 4000)) },
       { tags: wide(200, 4000), user: wide(200, 4000), contexts: { browser: wide(200, 4000), state: wide(200, 4000) } },
       { breadcrumbs: crumbs(100, 4000), extra: wide(200, 4000), contexts: { state: wide(200, 4000) }, user: wide(200, 4000) },

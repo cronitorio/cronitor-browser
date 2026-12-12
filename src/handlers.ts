@@ -10,9 +10,9 @@ export interface HandlerHooks {
 }
 
 const XHR_PROPS = ['onreadystatechange', 'onload', 'onerror', 'onprogress'] as const;
-const EVENT_TARGET_STATE_KEY = Symbol.for('cronitor.browser.eventTargetState');
-const OWN_ADD_MARKER = Symbol.for('cronitor.browser.wrappedAdd');
-const OWN_REMOVE_MARKER = Symbol.for('cronitor.browser.removeShim');
+const EVENT_TARGET_STATE_KEY = Symbol.for('monitorio.browser.eventTargetState');
+const OWN_ADD_MARKER = Symbol.for('monitorio.browser.wrappedAdd');
+const OWN_REMOVE_MARKER = Symbol.for('monitorio.browser.removeShim');
 
 interface EventTargetPatchState {
   nativeAdd: typeof EventTarget.prototype.addEventListener;
@@ -104,7 +104,7 @@ export function installHandlers(hooks: HandlerHooks): {
   function wrapCallback<T extends Function>(fn: T, mechanism: Mechanism | null): T {
     if (typeof fn !== 'function' || wrappedFlag.has(fn)) return fn;
     const wrapped = {
-      __cronitor_wrap__(this: unknown, ...args: unknown[]) {
+      __monitorio_wrap__(this: unknown, ...args: unknown[]) {
         try {
           return fn.apply(this, args);
         } catch (err) {
@@ -122,7 +122,7 @@ export function installHandlers(hooks: HandlerHooks): {
           throw err;
         }
       },
-    }.__cronitor_wrap__ as unknown as T;
+    }.__monitorio_wrap__ as unknown as T;
     wrappedFlag.add(wrapped);
     return wrapped;
   }

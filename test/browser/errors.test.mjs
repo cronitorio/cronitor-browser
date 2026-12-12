@@ -12,7 +12,7 @@ const ONREJECTION = 'auto.browser.global_handlers.onunhandledrejection';
 function assertNoSdkFrames(event) {
   for (const value of event.exception.values) {
     for (const frame of value.stacktrace?.frames || []) {
-      assert.doesNotMatch(frame.function, /__cronitor_/, 'SDK wrapper frames are stripped');
+      assert.doesNotMatch(frame.function, /__monitorio_/, 'SDK wrapper frames are stripped');
       assert.doesNotMatch(frame.filename, /\/dist\/index\.mjs$/, 'no frame points into the SDK');
     }
   }
@@ -454,7 +454,7 @@ test('an error passed to captureException and then thrown is reported once', asy
 
   await runInlineScript(
     ctx.page,
-    `try { app.throwError('reported by hand') } catch (e) { Cronitor.captureException(e); throw e; }`,
+    `try { app.throwError('reported by hand') } catch (e) { Monitorio.captureException(e); throw e; }`,
   );
   await ctx.waitForPageErrors(1);
   const events = await ctx.settle();

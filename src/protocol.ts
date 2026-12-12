@@ -1,4 +1,4 @@
-import type { CronitorBrowserOptions, CronitorEvent } from './types.js';
+import type { MonitorioBrowserOptions, MonitorioEvent } from './types.js';
 import { SDK_NAME, SDK_VERSION } from './version.js';
 import { serializeEvent, utf8ByteLength } from './serialize.js';
 
@@ -74,7 +74,7 @@ export function parseDsn(dsn: string): { ingestKey: string; ingestUrl: string } 
 }
 
 export function resolveCredentials(
-  options: Pick<CronitorBrowserOptions, 'ingestKey' | 'ingestUrl' | 'dsn'>,
+  options: Pick<MonitorioBrowserOptions, 'ingestKey' | 'ingestUrl' | 'dsn'>,
   sdkName = SDK_NAME,
 ): ResolvedCredentials | null {
   let key: string | undefined = options.ingestKey;
@@ -105,7 +105,7 @@ export function resolveCredentials(
 }
 
 export function serializeEnvelope(
-  event: CronitorEvent,
+  event: MonitorioEvent,
   sentAt = new Date(),
   sdkName = SDK_NAME,
   maxEventBytes?: number,

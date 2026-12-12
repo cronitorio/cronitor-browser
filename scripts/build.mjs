@@ -58,7 +58,7 @@ for (const cfg of entries) {
       banner: cfg.banner ? { js: cfg.banner } : undefined,
       outfile: path.join(dist, `${cfg.name}.${ext}`),
       define: {
-        __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
+        __MONITORIO_SDK_VERSION__: JSON.stringify(pkgVersion),
         ...(format === 'cjs' ? { 'import.meta.url': '""' } : {}),
       },
       logLevel: 'warning',
@@ -78,7 +78,7 @@ await esbuild.build({
   sourcemap: false,
   outfile: path.join(dist, 'script.js'),
   define: {
-    __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
+    __MONITORIO_SDK_VERSION__: JSON.stringify(pkgVersion),
   },
   logLevel: 'warning',
 });
@@ -123,7 +123,7 @@ for (const [label, entry, ext] of sizeTargets) {
     write: false,
     external: ext,
     define: {
-      __CRONITOR_SDK_VERSION__: JSON.stringify(pkgVersion),
+      __MONITORIO_SDK_VERSION__: JSON.stringify(pkgVersion),
     },
   });
   const buf = res.outputFiles[0].contents;

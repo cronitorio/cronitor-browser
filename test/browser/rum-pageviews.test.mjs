@@ -79,10 +79,10 @@ test('two Pageviews in a row for the same URL are sent once', async (t) => {
   await ctx.rum.waitForEvents(1);
 
   await ctx.page.evaluate(() => {
-    window.CronitorRum.track('Pageview');
+    window.MonitorioRum.track('Pageview');
     history.pushState({}, '', '/rum.html?tab=2');
     history.pushState({}, '', '/cart');
-    window.CronitorRum.track('Pageview');
+    window.MonitorioRum.track('Pageview');
   });
   await ctx.rum.waitForEvents(2);
   const events = await ctx.rum.settle(ctx.page);

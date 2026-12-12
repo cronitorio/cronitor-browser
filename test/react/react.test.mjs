@@ -1,4 +1,4 @@
-// `cronitor-browser/react` with the installed react and react-dom, rendered in a real browser.
+// `@monitorio/browser/react` with the installed react and react-dom, rendered in a real browser.
 // Runs against React's production and development builds. CI repeats it for each supported
 // React major (see the `react` job).
 import assert from 'node:assert/strict';
@@ -136,7 +136,7 @@ for (const mode of MODES) {
       const ctx = await openApp(t, mode, 'before-capture');
 
       await ctx.page.waitForSelector('#fallback');
-      await ctx.page.evaluate(() => window.Cronitor.captureMessage('after the boundary'));
+      await ctx.page.evaluate(() => window.Monitorio.captureMessage('after the boundary'));
       const events = await ctx.settle();
 
       const later = byText(events.filter((event) => event.message))['after the boundary'];

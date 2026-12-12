@@ -1,17 +1,17 @@
-// The code behind `cronitor-browser/rum` and the script-tag build (`rum-script.ts`).
+// The code behind `@monitorio/browser/rum` and the script-tag build (`rum-script.ts`).
 //
-// Real user monitoring: pageviews, Web Vitals and custom events for a Cronitor Site. This
+// Real user monitoring: pageviews, Web Vitals and custom events for a Monitor.io Site. This
 // code is separate from the error SDK and must not import it: a site that only wants
 // analytics does not download the error code.
 //
 // The API and the event payload follow `@cronitorio/cronitor-rum`, so a migration is a
 // change of the import. One difference: RUM does not report errors. Use the error SDK
-// (`cronitor-browser`) for that.
+// (`@monitorio/browser`) for that.
 
 import { watchWebVitals } from './rum-vitals.js';
 
 /** One event as the RUM ingest API (`POST {ingestionHost}/api/rum/events`) reads it. */
-export interface CronitorRUMEvent {
+export interface MonitorioRUMEvent {
   client_key: string;
   event_name: string;
   environment?: string;
@@ -44,7 +44,7 @@ export interface CronitorRUMEvent {
   value?: number;
 }
 
-export interface CronitorRUMConfig {
+export interface MonitorioRUMConfig {
   /** The client key of the Site. */
   clientKey?: string;
   /** The environment of the events. Default: the default environment of the account. */
@@ -57,7 +57,7 @@ export interface CronitorRUMConfig {
   autoTrackCoreWebVitals?: boolean;
   /**
    * @deprecated RUM does not report errors. This option does nothing; use `init()` of
-   * `cronitor-browser` for error tracking.
+   * `@monitorio/browser` for error tracking.
    */
   autoTrackErrors?: boolean;
   /**
@@ -65,7 +65,7 @@ export interface CronitorRUMConfig {
    * Only the fields that the event already has are read from the result, and `client_key`
    * cannot be changed.
    */
-  beforeSend?: (event: CronitorRUMEvent) => CronitorRUMEvent | null | undefined;
+  beforeSend?: (event: MonitorioRUMEvent) => MonitorioRUMEvent | null | undefined;
   /** Sends nothing from localhost and loopback addresses. Default: false. */
   filterLocalhost?: boolean;
   /** Sends nothing when the browser says Do Not Track. Default: false. */
@@ -87,28 +87,31 @@ export interface CronitorRUMConfig {
   includeURLQueryParams?: string[];
 }
 
-const DEBUG_FLAG = 'cronitor_rum_debug';
-const DISABLE_FLAG = 'cronitor_rum_disable';
-const ENABLE_FLAG = 'cronitor_rum_enable';
+const DEBUG_FLAG = 'monitorio_rum_debug';
+const LEGACY_DEBUG_FLAG = 'cronitor_rum_debug';
+const DISABLE_FLAG = 'monitorio_rum_disable';
+const LEGACY_DISABLE_FLAG = 'cronitor_rum_disable';
+const ENABLE_FLAG = 'monitorio_rum_enable';
+const LEGACY_ENABLE_FLAG = 'cronitor_rum_enable';
 const LOCALHOST = /^localhost$|^127(?:\.[0-9]+){0,2}\.[0-9]+$|^(?:0*:)*?:?0*1$/;
 const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_\-.]{0,63}$/;
 
-let current: CronitorRUMConfig = defaults();
+let current: MonitorioRUMConfig = defaults();
 let initialPageLoadSent = false;
 let previousPageviewUrl: string | undefined;
 let historyPatched = false;
 let watchingVitals = false;
 
-function defaults(): CronitorRUMConfig {
+function defaults(): MonitorioRUMConfig {
   return { ingestionHost: 'https://rum.cronitor.io', debug: false, enabled: true, trackMode: 'history' };
 }
 
 export function log(message: string, extra?: unknown, critical?: boolean): void {
   // `critical` is for a mistake of the developer. All other lines need debug mode or
-  // `?cronitor_rum_debug` in the URL, so that a customer site has a clean console.
+  // `?monitorio_rum_debug` (or legacy `?cronitor_rum_debug`) in the URL, so that a customer site has a clean console.
   if (!critical && !current.debug && !hasDebugFlag()) return;
-  if (extra !== undefined) console.log(`[Cronitor RUM] ${message}`, extra);
-  else console.log(`[Cronitor RUM] ${message}`);
+  if (extra !== undefined) console.log(`[Monitor.io RUM] ${message}`, extra);
+  else console.log(`[Monitor.io RUM] ${message}`);
 }
 
 function prerendering(): boolean {
@@ -116,14 +119,16 @@ function prerendering(): boolean {
 }
 
 function hasDebugFlag(): boolean {
-  return typeof window !== 'undefined' && window.location.search.indexOf(DEBUG_FLAG) > -1;
+  if (typeof window === 'undefined') return false;
+  const search = window.location.search;
+  return search.indexOf(DEBUG_FLAG) > -1 || search.indexOf(LEGACY_DEBUG_FLAG) > -1;
 }
 
 /**
  * Starts RUM for a Site. No Pageview is sent unless `trackMode` is `pageload` or `history`.
  * Does nothing outside a browser.
  */
-export function load(clientKey: string, conf: CronitorRUMConfig = {}): void {
+export function load(clientKey: string, conf: MonitorioRUMConfig = {}): void {
   if (typeof window === 'undefined') return;
   applyDeviceToggle();
   // A project that imports the SDK usually sends its own Pageviews (see the Next.js hook).
@@ -131,35 +136,37 @@ export function load(clientKey: string, conf: CronitorRUMConfig = {}): void {
 }
 
 /**
- * A visitor turns RUM off on a device with `?cronitor_rum_disable` on any page of the site,
- * and on again with `?cronitor_rum_enable`. The choice is kept in localStorage.
+ * A visitor turns RUM off on a device with `?monitorio_rum_disable` (or legacy `?cronitor_rum_disable`)
+ * on any page of the site, and on again with `?monitorio_rum_enable` (or `?cronitor_rum_enable`).
+ * The choice is kept in localStorage.
  */
 export function applyDeviceToggle(): void {
   const search = window.location.search;
   try {
-    if (search.indexOf(ENABLE_FLAG) > -1) {
+    if (search.indexOf(ENABLE_FLAG) > -1 || search.indexOf(LEGACY_ENABLE_FLAG) > -1) {
       window.localStorage.removeItem(DISABLE_FLAG);
-      log('Cronitor RUM has been enabled on this device.', undefined, true);
+      window.localStorage.removeItem(LEGACY_DISABLE_FLAG);
+      log('Monitor.io RUM has been enabled on this device.', undefined, true);
     }
-    if (search.indexOf(DISABLE_FLAG) > -1) {
+    if (search.indexOf(DISABLE_FLAG) > -1 || search.indexOf(LEGACY_DISABLE_FLAG) > -1) {
       window.localStorage.setItem(DISABLE_FLAG, 'true');
-      log('Cronitor RUM has been disabled on this device.', undefined, true);
+      log('Monitor.io RUM has been disabled on this device.', undefined, true);
     }
   } catch {
-    log("Can't change Cronitor RUM on this device. Local storage is not available.", undefined, true);
+    log("Can't change Monitor.io RUM on this device. Local storage is not available.", undefined, true);
   }
 }
 
 function disabledOnDevice(): boolean {
   try {
-    return Boolean(window.localStorage.getItem(DISABLE_FLAG));
+    return Boolean(window.localStorage.getItem(DISABLE_FLAG) || window.localStorage.getItem(LEGACY_DISABLE_FLAG));
   } catch {
     return false;
   }
 }
 
 /** Changes the configuration. The first call that sets `clientKey` sends the first Pageview. */
-export function config(params: CronitorRUMConfig): void {
+export function config(params: MonitorioRUMConfig): void {
   if (typeof window === 'undefined') return;
   const hadKey = Boolean(current.clientKey);
   // An option that is undefined keeps its value: callers build options from optional
@@ -168,7 +175,7 @@ export function config(params: CronitorRUMConfig): void {
   for (const [key, value] of Object.entries(params || {})) {
     if (value !== undefined) next[key] = value;
   }
-  current = next as CronitorRUMConfig;
+  current = next as MonitorioRUMConfig;
   const mode = current.trackMode;
   if (mode === 'history') patchHistory();
   if ((mode === 'pageload' || mode === 'history') && !hadKey && current.clientKey) {
@@ -184,10 +191,10 @@ export function config(params: CronitorRUMConfig): void {
 
 /**
  * @deprecated RUM does not report errors, and this function does nothing. Use
- * `captureException()` of `cronitor-browser`.
+ * `captureException()` of `@monitorio/browser`.
  */
 export function captureError(_event?: unknown, _dimensions?: unknown): void {
-  log('captureError() does nothing: RUM does not report errors. Use cronitor-browser for error tracking.');
+  log('captureError() does nothing: RUM does not report errors. Use @monitorio/browser for error tracking.');
 }
 
 /**
@@ -196,10 +203,10 @@ export function captureError(_event?: unknown, _dimensions?: unknown): void {
  * `load`: it waits for the navigation timings, and leaves at `pagehide` if the visitor goes
  * away first.
  */
-export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> = {}): void {
+export function track(eventName: string, dimensions: Partial<MonitorioRUMEvent> = {}): void {
   if (typeof window === 'undefined') return;
   if (eventName === 'Error') {
-    log('"Error" events are not sent: RUM does not report errors. Use cronitor-browser for error tracking.');
+    log('"Error" events are not sent: RUM does not report errors. Use @monitorio/browser for error tracking.');
     return;
   }
   // A page that Speculation Rules prerender is not a visit until the visitor opens it.
@@ -222,8 +229,8 @@ export function track(eventName: string, dimensions: Partial<CronitorRUMEvent> =
   window.addEventListener('pagehide', run, { once: true });
 }
 
-function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void {
-  const event: CronitorRUMEvent = {
+function collect(eventName: string, dimensions: Partial<MonitorioRUMEvent>): void {
+  const event: MonitorioRUMEvent = {
     client_key: current.clientKey as string,
     environment: current.environment,
     event_name: eventName,
@@ -246,9 +253,9 @@ function collect(eventName: string, dimensions: Partial<CronitorRUMEvent>): void
   }
 }
 
-function applyBeforeSend(event: CronitorRUMEvent): CronitorRUMEvent | undefined {
+function applyBeforeSend(event: MonitorioRUMEvent): MonitorioRUMEvent | undefined {
   if (!current.beforeSend) return event;
-  let changed: CronitorRUMEvent | null | undefined;
+  let changed: MonitorioRUMEvent | null | undefined;
   try {
     changed = current.beforeSend({ ...event });
   } catch (err) {
@@ -262,10 +269,10 @@ function applyBeforeSend(event: CronitorRUMEvent): CronitorRUMEvent | undefined 
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(event)) result[key] = (changed as unknown as Record<string, unknown>)[key];
   result.client_key = event.client_key;
-  return result as unknown as CronitorRUMEvent;
+  return result as unknown as MonitorioRUMEvent;
 }
 
-function shouldCollect(event: CronitorRUMEvent): boolean {
+function shouldCollect(event: MonitorioRUMEvent): boolean {
   if (!current.clientKey) {
     log('Bad configuration: missing clientKey', undefined, true);
     return false;
@@ -275,7 +282,7 @@ function shouldCollect(event: CronitorRUMEvent): boolean {
     return false;
   }
   if (!current.enabled || disabledOnDevice()) {
-    log('Skipping event collection, Cronitor RUM is disabled.');
+    log('Skipping event collection, Monitor.io RUM is disabled.');
     return false;
   }
   if (!current.debug) {
@@ -324,7 +331,7 @@ function patchHistory(): void {
   window.addEventListener('popstate', onHistoryChange);
 }
 
-function send(event: CronitorRUMEvent): void {
+function send(event: MonitorioRUMEvent): void {
   const url = `${String(current.ingestionHost).replace(/\/+$/, '')}/api/rum/events`;
   const body = JSON.stringify(event);
   try {
@@ -373,7 +380,7 @@ function queryValue(pattern: RegExp): string | undefined {
   return match ? match[2] : undefined;
 }
 
-function utmParams(): Partial<CronitorRUMEvent> {
+function utmParams(): Partial<MonitorioRUMEvent> {
   return {
     utm_source: queryValue(/[?&](ref|source|utm_source)=([^?&]+)/),
     utm_campaign: queryValue(/[?&](utm_campaign)=([^?&]+)/),
@@ -404,7 +411,7 @@ function wholeNumber(value: number | undefined): number | undefined {
 }
 
 /** Navigation timings, for the first Pageview of the document only. */
-function pageLoadTimings(eventName: string): Partial<CronitorRUMEvent> {
+function pageLoadTimings(eventName: string): Partial<MonitorioRUMEvent> {
   if (eventName !== 'Pageview' || initialPageLoadSent) return {};
   try {
     const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;

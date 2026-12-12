@@ -13,19 +13,19 @@ test('an option that is undefined keeps its default', async (t) => {
     requests.push(route.request().url());
     return route.abort();
   });
-  // As with `useCronitor(key, { ingestionHost: process.env.NEXT_PUBLIC_RUM_HOST })` and no variable.
+  // As with `useMonitorio(key, { ingestionHost: process.env.NEXT_PUBLIC_RUM_HOST })` and no variable.
   await ctx.page.evaluate((clientKey) => {
     window.requested = [];
     navigator.sendBeacon = (url) => window.requested.push(url);
-    window.CronitorRum.load(clientKey, {
+    window.MonitorioRum.load(clientKey, {
       ingestionHost: undefined,
       enabled: undefined,
       trackMode: 'pageload',
       autoTrackCoreWebVitals: undefined,
       debug: true,
     });
-    window.CronitorRum.config({ trackMode: undefined, debug: undefined });
-    window.CronitorRum.track('Signup');
+    window.MonitorioRum.config({ trackMode: undefined, debug: undefined });
+    window.MonitorioRum.track('Signup');
   }, CLIENT_KEY);
   assert.deepEqual(await ctx.page.evaluate(() => window.requested), [
     'https://rum.cronitor.io/api/rum/events',
@@ -38,7 +38,7 @@ test('load() with trackMode undefined sends no Pageview, as with no trackMode', 
   const ctx = await openRum(suite, t);
   await ctx.page.evaluate(
     ([clientKey, ingestionHost]) => {
-      window.CronitorRum.load(clientKey, { ingestionHost, debug: true, trackMode: undefined, autoTrackCoreWebVitals: false });
+      window.MonitorioRum.load(clientKey, { ingestionHost, debug: true, trackMode: undefined, autoTrackCoreWebVitals: false });
     },
     [CLIENT_KEY, ctx.rum.url],
   );
@@ -49,7 +49,7 @@ test('a trailing slash on ingestionHost does not double the slash of the path', 
   const ctx = await openRum(suite, t);
   await ctx.page.evaluate(
     ([clientKey, ingestionHost]) => {
-      window.CronitorRum.load(clientKey, { ingestionHost: `${ingestionHost}//`, debug: true, trackMode: 'pageload' });
+      window.MonitorioRum.load(clientKey, { ingestionHost: `${ingestionHost}//`, debug: true, trackMode: 'pageload' });
     },
     [CLIENT_KEY, ctx.rum.url],
   );

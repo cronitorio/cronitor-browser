@@ -14,7 +14,7 @@ export function runNodeTests(files, { cwd = process.cwd(), env = process.env, la
     return 1;
   }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cronitor-browser-tap-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monitorio-browser-tap-'));
   const tapFile = path.join(tmp, 'results.tap');
   try {
     const result = spawnSync(

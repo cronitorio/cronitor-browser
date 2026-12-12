@@ -10,7 +10,7 @@ test('user, tags, contexts and extra set on the scope go on every later event', 
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setUser({ id: 'u_123', email: 'ana@example.com', username: 'ana', ip_address: '203.0.113.9', plan: 'pro' });
     C.setTag('plan', 'business');
     C.setTags({ region: 'eu', build: 77 });
@@ -44,7 +44,7 @@ test('setUser(null) and setContext(name, null) remove what was set', async (t) =
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setUser({ id: 'u_1' });
     C.setContext('order', { id: 1 });
     C.captureMessage('with');
@@ -65,8 +65,8 @@ test('a context set by the application is merged over the automatic one of the s
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    window.Cronitor.setContext('browser', { viewport: '800x600' });
-    window.Cronitor.captureMessage('merged');
+    window.Monitorio.setContext('browser', { viewport: '800x600' });
+    window.Monitorio.captureMessage('merged');
   });
   const [event] = await ctx.settle();
 
@@ -79,7 +79,7 @@ test('withScope changes apply inside the callback only', async (t) => {
   await ctx.init();
 
   const returned = await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setTag('app', 'shop');
     C.setUser({ id: 'outer' });
     C.captureMessage('before');
@@ -121,7 +121,7 @@ test('withScope nests, and restores the scope when the callback throws', async (
   await ctx.init();
 
   const thrown = await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.withScope((outer) => {
       outer.setTag('level', 'outer');
       C.withScope((inner) => {
@@ -157,7 +157,7 @@ test('the top-level setters act on the scope of withScope while its callback run
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setTag('app', 'shop');
     C.withScope(() => {
       C.setTag('step', 'payment');
@@ -195,7 +195,7 @@ test('a breadcrumb recorded while a withScope callback runs is kept for later ev
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.addBreadcrumb({ message: 'before' });
     C.withScope((scope) => {
       console.log('logged in the callback');
@@ -224,7 +224,7 @@ test('extra values that JSON cannot express are made safe', async (t) => {
   await ctx.page.evaluate(() => {
     const circular = { name: 'loop' };
     circular.self = circular;
-    window.Cronitor.setExtras({
+    window.Monitorio.setExtras({
       circular,
       when: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)),
       big: 10n ** 20n,
@@ -236,7 +236,7 @@ test('extra values that JSON cannot express are made safe', async (t) => {
       error: new RangeError('inner problem'),
       long: 'x'.repeat(5000),
     });
-    window.Cronitor.captureMessage('odd extras');
+    window.Monitorio.captureMessage('odd extras');
   });
   const [event] = await ctx.settle();
 

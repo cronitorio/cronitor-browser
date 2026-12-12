@@ -1,5 +1,5 @@
 // Rendered on the server for every request. The client components below import
-// `cronitor-browser/nextjs`, so this proves that the client entry can be
+// `@monitorio/browser/nextjs`, so this proves that the client entry can be
 // loaded during server-side rendering.
 import { CaptureMessage, ThrowInRenderWithBoundary } from '../../components/client-scenarios';
 

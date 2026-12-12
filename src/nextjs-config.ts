@@ -809,7 +809,7 @@ interface PostBuildContext {
   basePath: string | undefined;
   assetPrefix: string | undefined;
   weEnabledSourceMaps: boolean;
-  options: CronitorConfigOptions;
+  options: MonitorioConfigOptions;
   warnMissingKeyOnce: () => void;
 }
 
@@ -1064,9 +1064,9 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
   }
 }
 
-function applyCronitorConfig(
+function applyMonitorioConfig(
   userConfig: NextConfigObjectLike,
-  options: CronitorConfigOptions,
+  options: MonitorioConfigOptions,
   configContext?: { dir?: unknown; [key: string]: unknown },
 ): NextConfigObjectLike {
   const cwd = process.cwd();
@@ -1164,7 +1164,7 @@ function applyCronitorConfig(
       if (ctx && !ctx.dev && !ctx.isServer) {
         const plugin = {
           apply(compiler: WebpackCompilerLike) {
-            compiler.hooks.afterEmit.tapPromise('CronitorSourceMapsPlugin', async () => {
+            compiler.hooks.afterEmit.tapPromise('MonitorioSourceMapsPlugin', async () => {
               const outputPath = compiler.options?.output?.path;
               let staticDir: string;
               if (outputPath) {
@@ -1205,7 +1205,7 @@ export function withMonitorioConfig<T extends NextConfigLike = NextConfigObjectL
       const resolved = userFn(phase, context);
       const finalize = (cfg: NextConfigObjectLike): NextConfigObjectLike => {
         if (phase !== PHASE_PRODUCTION_BUILD) return cfg;
-        return applyCronitorConfig(cfg, options, context);
+        return applyMonitorioConfig(cfg, options, context);
       };
       if (resolved && typeof resolved.then === 'function') {
         return resolved.then(finalize);
@@ -1214,7 +1214,7 @@ export function withMonitorioConfig<T extends NextConfigLike = NextConfigObjectL
     }) as T;
   }
 
-  return applyCronitorConfig(nextConfig as NextConfigObjectLike, options) as T;
+  return applyMonitorioConfig(nextConfig as NextConfigObjectLike, options) as T;
 }
 
 /** Alias for `withMonitorioConfig` for migration from `cronitor-browser`. */

@@ -1,11 +1,11 @@
 // A small React application for the browser tests. It is bundled with esbuild the way an
-// application would be: `cronitor-browser/react` from dist/, plus the installed react and
+// application would be: `@monitorio/browser/react` from dist/, plus the installed react and
 // react-dom. The tests pick a scenario with `testApp.mount(name)`.
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import * as Cronitor from '@monitorio/browser/react';
+import * as Monitorio from '@monitorio/browser/react';
 
-const { ErrorBoundary, withErrorBoundary, reactErrorHandler } = Cronitor;
+const { ErrorBoundary, withErrorBoundary, reactErrorHandler } = Monitorio;
 
 const state = {
   // What the boundary callbacks were called with.
@@ -55,10 +55,10 @@ function ClickBomb() {
 
 function Reporter() {
   React.useEffect(() => {
-    Cronitor.captureMessage('reporter mounted', 'info');
+    Monitorio.captureMessage('reporter mounted', 'info');
   }, []);
   return (
-    <button id="report" type="button" onClick={() => Cronitor.captureMessage('report clicked', 'warning')}>
+    <button id="report" type="button" onClick={() => Monitorio.captureMessage('report clicked', 'warning')}>
       Report
     </button>
   );
@@ -187,5 +187,5 @@ function mount(scenario, options = 'none') {
   }, 0);
 }
 
-window.Cronitor = Cronitor;
+window.Monitorio = Monitorio;
 window.testApp = { state, mount, reactVersion: React.version };

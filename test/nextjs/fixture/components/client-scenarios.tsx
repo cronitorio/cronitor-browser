@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import * as Cronitor from '@monitorio/browser/nextjs';
+import * as Monitorio from '@monitorio/browser/nextjs';
 import { caseId } from './case-id';
 
 export function ThrowInHandler() {
@@ -37,7 +37,7 @@ function ArmedBomb() {
 // Render error inside the SDK's React error boundary.
 export function ThrowInRenderWithBoundary() {
   return (
-    <Cronitor.ErrorBoundary
+    <Monitorio.ErrorBoundary
       fallback={({ eventId }) => (
         <p id="boundary-fallback" data-event-id={eventId ?? ''}>
           boundary fallback
@@ -45,7 +45,7 @@ export function ThrowInRenderWithBoundary() {
       )}
     >
       <ArmedBomb />
-    </Cronitor.ErrorBoundary>
+    </Monitorio.ErrorBoundary>
   );
 }
 
@@ -72,7 +72,7 @@ export function CaptureMessage() {
     <button
       id="trigger"
       onClick={() => {
-        Cronitor.captureMessage(`client message ${caseId()}`, {
+        Monitorio.captureMessage(`client message ${caseId()}`, {
           level: 'warning',
           tags: { feature: 'cart' },
         });

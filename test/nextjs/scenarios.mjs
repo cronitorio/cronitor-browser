@@ -41,7 +41,7 @@ const SENSITIVE_HEADERS = {
   Via: '1.1 203.0.113.17',
   // The page the request came from, with the same secret in its query string.
   Referer: `https://app.example/checkout?step=2&token=${SECRETS.queryToken}`,
-  'User-Agent': 'cronitor-nextjs-fixture/1.0',
+  'User-Agent': 'monitorio-nextjs-fixture/1.0',
 };
 const IP_HEADER_NAMES = [
   'x-forwarded-for',
@@ -1136,7 +1136,7 @@ const browserScenarios = [
 // ---- RUM scenarios -----------------------------------------------------------
 
 /**
- * `useCronitor` from `cronitor-browser/nextjs/rum` follows the History API. A link (push),
+ * `useMonitorio` from `@monitorio/browser/nextjs/rum` follows the History API. A link (push),
  * then back and forward (traverse), must each leave exactly one Pageview, and RUM must send
  * nothing else. The RUM events reach the same sink at `/api/rum/events`.
  */
@@ -1174,12 +1174,12 @@ function rumNavigation(home, target) {
 const rumScenarios = [
   {
     id: 'rum-app-router-navigation',
-    title: 'useCronitor sends one Pageview per App Router navigation',
+    title: 'useMonitorio sends one Pageview per App Router navigation',
     run: rumNavigation('/rum', '/rum/target'),
   },
   {
     id: 'rum-pages-router-navigation',
-    title: 'useCronitor sends one Pageview per Pages Router navigation',
+    title: 'useMonitorio sends one Pageview per Pages Router navigation',
     run: rumNavigation('/rum-pages', '/rum-pages-target'),
   },
 ];

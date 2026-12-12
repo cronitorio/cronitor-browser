@@ -10,7 +10,7 @@ test('beforeSend can change the event and sees the original exception', async (t
 
   const sameObject = await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       const hints = [];
       C.init({
         ingestKey,
@@ -47,7 +47,7 @@ test('beforeSend also runs for uncaught errors and rejections', async (t) => {
 
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      window.Cronitor.init({
+      window.Monitorio.init({
         ingestKey,
         ingestUrl,
         beforeSend(event, hint) {
@@ -71,7 +71,7 @@ test('beforeSend returning null, or throwing, drops the event', async (t) => {
 
   const result = await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       C.init({
         ingestKey,
         ingestUrl,
@@ -107,7 +107,7 @@ test('beforeSend may be async: the event is sent when the promise resolves', asy
 
   const drained = await ctx.page.evaluate(
     async ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       let release;
       const gate = new Promise((resolve) => {
         release = resolve;
@@ -140,7 +140,7 @@ test('ignoreErrors drops matching events: substring, RegExp, and "Type: value"',
 
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       C.init({
         ingestKey,
         ingestUrl,
@@ -184,7 +184,7 @@ test('denyUrls drops events whose throwing frame matches', async (t) => {
 
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      window.Cronitor.init({ ingestKey, ingestUrl, denyUrls: [/\/app\.js$/] });
+      window.Monitorio.init({ ingestKey, ingestUrl, denyUrls: [/\/app\.js$/] });
     },
     [INGEST_KEY, ctx.sink.url],
   );
@@ -206,7 +206,7 @@ test('allowUrls keeps only events whose throwing frame matches; events without f
 
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      window.Cronitor.init({ ingestKey, ingestUrl, allowUrls: ['/app.js'] });
+      window.Monitorio.init({ ingestKey, ingestUrl, allowUrls: ['/app.js'] });
     },
     [INGEST_KEY, ctx.sink.url],
   );
@@ -218,7 +218,7 @@ test('allowUrls keeps only events whose throwing frame matches; events without f
   await ctx.waitForPageErrors(1);
   await runInlineScript(ctx.page, `app.throwError('thrown in app.js')`);
   await ctx.sink.waitForEvents(1);
-  await ctx.page.evaluate(() => window.Cronitor.captureMessage('no frames at all'));
+  await ctx.page.evaluate(() => window.Monitorio.captureMessage('no frames at all'));
   const events = await ctx.settle();
 
   assert.deepEqual(events.map(textOf).sort(), ['no frames at all', 'thrown in app.js']);
@@ -229,7 +229,7 @@ test('dedupe drops an event that repeats the one before it', async (t) => {
   await ctx.init();
 
   const ids = await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     const out = [];
     const failing = () => window.app.makeError('same failure');
     for (let i = 0; i < 3; i++) out.push(C.captureException(failing())); // same type, value and frames
@@ -279,7 +279,7 @@ test('dedupe: false sends every repeat', async (t) => {
   await ctx.init({ dedupe: false });
 
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     for (let i = 0; i < 3; i++) C.captureException(window.app.makeError('same failure'));
     C.captureMessage('same message');
     C.captureMessage('same message');
@@ -295,18 +295,18 @@ test('dedupe: false still sends one event for one error, however it reaches the 
   await ctx.init({ dedupe: false });
 
   await ctx.page.evaluate(() => {
-    const { app, Cronitor } = window;
+    const { app, Monitorio } = window;
     // Seen by the timer wrapper and by window.onerror.
     app.scheduleTimeout(() => app.throwError('thrown in a timer'));
     // Captured by the application, then seen by window.onerror.
     app.scheduleTimeout(() => {
       const error = app.makeError('captured, then thrown');
-      Cronitor.captureException(error);
+      Monitorio.captureException(error);
       throw error;
     });
     // Captured by the application, then seen as an unhandled rejection.
     const rejected = app.makeError('captured, then rejected');
-    Cronitor.captureException(rejected);
+    Monitorio.captureException(rejected);
     app.rejectWith(rejected);
   });
   await ctx.waitForPageErrors(3);
@@ -327,8 +327,8 @@ test('sampleRate 0 sends nothing; a fraction is compared with Math.random()', as
   await ctx.init({ sampleRate: 0 });
 
   const none = await ctx.page.evaluate(async () => {
-    const ids = [window.Cronitor.captureMessage('never'), window.Cronitor.captureException(new Error('never'))];
-    await window.Cronitor.flush();
+    const ids = [window.Monitorio.captureMessage('never'), window.Monitorio.captureException(new Error('never'))];
+    await window.Monitorio.flush();
     return ids;
   });
   assert.deepEqual(none, [null, null]);
@@ -338,11 +338,11 @@ test('sampleRate 0 sends nothing; a fraction is compared with Math.random()', as
   await ctx.page.evaluate(async () => {
     const random = Math.random;
     Math.random = () => 0.2;
-    window.Cronitor.captureMessage('sampled in');
+    window.Monitorio.captureMessage('sampled in');
     Math.random = () => 0.3;
-    window.Cronitor.captureMessage('sampled out');
+    window.Monitorio.captureMessage('sampled out');
     Math.random = random;
-    await window.Cronitor.flush();
+    await window.Monitorio.flush();
   });
   assert.deepEqual(ctx.sink.events.map((e) => e.message), ['sampled in']);
 });

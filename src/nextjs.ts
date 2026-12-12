@@ -14,8 +14,8 @@ import {
   lastEventId,
   _getActiveClient,
   type CaptureContext,
-  type CronitorBrowserOptions,
-  type CronitorClient,
+  type MonitorioBrowserOptions,
+  type MonitorioClient,
   type EventHint,
   type SeverityLevel,
 } from './index.js';
@@ -78,7 +78,7 @@ function serverReportsRequestErrors(): boolean {
   return !(major < 15);
 }
 
-export function init(options: CronitorBrowserOptions = {}): CronitorClient {
+export function init(options: MonitorioBrowserOptions = {}): MonitorioClient {
   const userBeforeSend = options.beforeSend;
   const userBeforeBreadcrumb = options.beforeBreadcrumb;
   pendingTransitionTo = null;
@@ -111,7 +111,7 @@ export function init(options: CronitorBrowserOptions = {}): CronitorClient {
   return client;
 }
 
-const WARNED_SERVER_USE = Symbol.for('cronitor.nextjs.warnedServerUse');
+const WARNED_SERVER_USE = Symbol.for('monitorio.nextjs.warnedServerUse');
 
 /**
  * This entry reports from the browser. Next.js also loads it on the server
@@ -217,8 +217,8 @@ export type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   DebugImage,
   EventHint,
   ExceptionValue,

@@ -2,8 +2,8 @@ import type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   EventHint,
   RequestInfo,
   SeverityLevel,
@@ -19,7 +19,7 @@ import { shouldFilterEvent } from './dedupe.js';
 import { FILTERED, filterQueryString, filterUrlQuery } from './context.js';
 import { generateEventId, normalizeLevel, nowSeconds, safeString, truncate } from './serialize.js';
 
-const SERVER_STATE_KEY = Symbol.for('cronitor.nextjs.server.state');
+const SERVER_STATE_KEY = Symbol.for('monitorio.nextjs.server.state');
 const IP_HEADERS = new Set([
   'x-forwarded-for',
   'x-forwarded',
@@ -85,8 +85,8 @@ interface ScopeStore {
   scope: Scope | null;
 }
 
-/** Options of `init()` in `cronitor-browser/nextjs/server`. */
-export interface NextServerOptions extends CronitorBrowserOptions {
+/** Options of `init()` in `@monitorio/browser/nextjs/server`. */
+export interface NextServerOptions extends MonitorioBrowserOptions {
   /**
    * Node.js runtime: also report an exception that nothing caught, for example
    * one thrown in a timer or in an event listener. `onRequestError` does not
@@ -206,7 +206,7 @@ function rewriteNextServerFrameFilename(raw: string): string {
   return raw;
 }
 
-function rewriteEventFrames(event: CronitorEvent): void {
+function rewriteEventFrames(event: MonitorioEvent): void {
   const values = event.exception?.values;
   if (values) {
     for (const exc of values) {
@@ -295,7 +295,7 @@ function buildNextRequestInfo(request: NextRequestInfo, sendDefaultPii: boolean)
 }
 
 class NextServerClient {
-  public readonly options: CronitorBrowserOptions;
+  public readonly options: MonitorioBrowserOptions;
   public readonly enabled: boolean;
   public readonly credentials: ResolvedCredentials | null;
   /** Process-wide data: it is on every event, under the data of the request. */
@@ -306,7 +306,7 @@ class NextServerClient {
   /** The delivery that the last capture call started, for onRequestError. */
   public lastDelivery: { done: Promise<void>; extended: boolean } | null = null;
 
-  constructor(options: CronitorBrowserOptions) {
+  constructor(options: MonitorioBrowserOptions) {
     this.options = options;
     if (options.enabled === false) {
       this.enabled = false;
@@ -408,7 +408,7 @@ class NextServerClient {
     }
   }
 
-  private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): CronitorEvent {
+  private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): MonitorioEvent {
     // The process-wide data, then the data of the current request on top.
     const scope = this.scope.clone();
     const requestScope = currentStore(getServerState(), false)?.scope;
@@ -438,7 +438,7 @@ class NextServerClient {
     };
     const extra: Record<string, unknown> = { ...scope.extra, ...(hint?.extra || {}) };
 
-    const event: CronitorEvent = {
+    const event: MonitorioEvent = {
       event_id: generateEventId(),
       timestamp: nowSeconds(),
       level: normalizeLevel(level, 'error'),
@@ -470,7 +470,7 @@ class NextServerClient {
     return event;
   }
 
-  private _sendEvent(event: CronitorEvent, hint: EventHint): string | null {
+  private _sendEvent(event: MonitorioEvent, hint: EventHint): string | null {
     const sampleRate = this.options.sampleRate;
     if (typeof sampleRate === 'number' && sampleRate < 1) {
       if (sampleRate <= 0 || Math.random() >= sampleRate) return null;
@@ -478,15 +478,15 @@ class NextServerClient {
     if (shouldFilterEvent(event, this.options)) return null;
 
     if (typeof this.options.beforeSend === 'function') {
-      let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
+      let modified: MonitorioEvent | null | Promise<MonitorioEvent | null>;
       try {
         modified = this.options.beforeSend(event, hint);
       } catch {
         return null;
       }
-      if (modified && typeof (modified as Promise<CronitorEvent | null>).then === 'function') {
+      if (modified && typeof (modified as Promise<MonitorioEvent | null>).then === 'function') {
         this._lastEventId = event.event_id;
-        const pending = (modified as Promise<CronitorEvent | null>)
+        const pending = (modified as Promise<MonitorioEvent | null>)
           .then((resolved) => {
             if (!resolved) return;
             return this.transport?.send(resolved) || undefined;
@@ -500,7 +500,7 @@ class NextServerClient {
         return event.event_id;
       }
       if (!modified) return null;
-      event = modified as CronitorEvent;
+      event = modified as MonitorioEvent;
     }
 
     this._lastEventId = event.event_id;
@@ -899,8 +899,8 @@ export type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   DebugImage,
   EventHint,
   ExceptionValue,

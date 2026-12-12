@@ -29,7 +29,7 @@ await esbuild.build({
   outExtension: { '.js': '.mjs' },
   external: ['node:*'],
   define: {
-    __CRONITOR_SDK_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version),
+    __MONITORIO_SDK_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version),
   },
   logLevel: 'warning',
 });

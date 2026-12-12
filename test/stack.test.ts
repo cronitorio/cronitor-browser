@@ -52,7 +52,7 @@ describe('parseStack', () => {
       '    at eval (eval at runCode (https://app.example.com/static/app.js:99:12), <anonymous>:1:7)',
       '    at Object.vendorFn (https://app.example.com/node_modules/pkg/index.js:10:2)',
       '    at extFn (chrome-extension://abcdef/content.js:4:8)',
-      '    at __cronitor_wrap__ (https://app.example.com/static/app.js:1:500)',
+      '    at __monitorio_wrap__ (https://app.example.com/static/app.js:1:500)',
     ].join('\n');
 
     const frames = parseStack(stack);

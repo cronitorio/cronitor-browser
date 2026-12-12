@@ -169,7 +169,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       const orig = console[method];
       if (typeof orig !== 'function') continue;
       const wrapped = {
-        __cronitor_console__(...args: unknown[]) {
+        __monitorio_console__(...args: unknown[]) {
           if (hooks.inHook()) return orig.apply(console, args);
           try {
             const safeArgs = jsonSafe(args, 4, 30) as unknown[];
@@ -209,7 +209,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
           }
           return orig.apply(console, args);
         },
-      }.__cronitor_console__;
+      }.__monitorio_console__;
       console[method] = wrapped;
       cleanups.push(() => {
         if (console[method] === wrapped) console[method] = orig;
@@ -221,7 +221,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
   if (typeof globalThis.fetch === 'function') {
     const origFetch = globalThis.fetch;
     const wrappedFetch = {
-      __cronitor_fetch__(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      __monitorio_fetch__(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         let method = 'GET';
         let rawUrl = '';
         try {
@@ -322,7 +322,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
           },
         );
       },
-    }.__cronitor_fetch__;
+    }.__monitorio_fetch__;
 
     globalThis.fetch = wrappedFetch as typeof fetch;
     cleanups.push(() => {
@@ -336,7 +336,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
     const origSend = XMLHttpRequest.prototype.send;
 
     const wrappedOpen = {
-      __cronitor_xhr_open__(this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
+      __monitorio_xhr_open__(this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
         try {
           xhrMeta.set(this, {
             method: String(method || 'GET').toUpperCase(),
@@ -347,10 +347,10 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
         }
         return (origOpen as (...a: unknown[]) => void).apply(this, [method, url, ...rest]);
       },
-    }.__cronitor_xhr_open__;
+    }.__monitorio_xhr_open__;
 
     const wrappedSend = {
-      __cronitor_xhr_send__(this: XMLHttpRequest, ...args: unknown[]) {
+      __monitorio_xhr_send__(this: XMLHttpRequest, ...args: unknown[]) {
         const xhr = this;
         const meta = xhrMeta.get(xhr);
         if (meta && !hooks.isIngestUrl(meta.url) && !hooks.inHook() && addListener) {
@@ -401,7 +401,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
         }
         return (origSend as (...a: unknown[]) => void).apply(this, args);
       },
-    }.__cronitor_xhr_send__;
+    }.__monitorio_xhr_send__;
 
     XMLHttpRequest.prototype.open = wrappedOpen as typeof XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.send = wrappedSend as typeof XMLHttpRequest.prototype.send;
@@ -432,7 +432,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
       const orig = history[method];
       if (typeof orig !== 'function') continue;
       const wrapped = {
-        __cronitor_history__(this: History, ...args: unknown[]) {
+        __monitorio_history__(this: History, ...args: unknown[]) {
           const result = (orig as (...a: unknown[]) => unknown).apply(this, args);
           try {
             recordNav();
@@ -441,7 +441,7 @@ export function installBreadcrumbs(hooks: BreadcrumbHooks): {
           }
           return result;
         },
-      }.__cronitor_history__;
+      }.__monitorio_history__;
       history[method] = wrapped as History['pushState'];
       cleanups.push(() => {
         if (history[method] === wrapped) history[method] = orig;

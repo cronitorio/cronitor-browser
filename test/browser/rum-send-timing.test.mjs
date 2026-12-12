@@ -32,7 +32,7 @@ test('track() sends in the same task once the document has loaded', async (t) =>
   await ctx.load({ autoTrackCoreWebVitals: false });
   await spyOnBeacons(ctx.page);
   const sent = await ctx.page.evaluate(() => {
-    window.CronitorRum.track('Signup');
+    window.MonitorioRum.track('Signup');
     return window.beacons.map((e) => e.event_name);
   });
   assert.deepEqual(sent, ['Signup']);

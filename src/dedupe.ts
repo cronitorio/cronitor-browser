@@ -1,4 +1,4 @@
-import type { CronitorBrowserOptions, CronitorEvent, ExceptionValue, StackFrame } from './types.js';
+import type { MonitorioBrowserOptions, MonitorioEvent, ExceptionValue, StackFrame } from './types.js';
 
 export const DEFAULT_IGNORE_ERRORS: ReadonlyArray<RegExp> = [
   /^Script error\.?$/,
@@ -21,7 +21,7 @@ function matchesAny(value: string, patterns: Array<string | RegExp>): boolean {
   return false;
 }
 
-function getPossibleMessages(event: CronitorEvent): string[] {
+function getPossibleMessages(event: MonitorioEvent): string[] {
   const out: string[] = [];
   if (event.message) out.push(event.message);
   const exc = primaryException(event);
@@ -33,7 +33,7 @@ function getPossibleMessages(event: CronitorEvent): string[] {
   return out;
 }
 
-function getEventUrl(event: CronitorEvent): string | null {
+function getEventUrl(event: MonitorioEvent): string | null {
   const exc = primaryException(event);
   const frames = exc?.stacktrace?.frames;
   if (!frames || frames.length === 0) return null;
@@ -46,15 +46,15 @@ function getEventUrl(event: CronitorEvent): string | null {
   return null;
 }
 
-export function primaryException(event: CronitorEvent): ExceptionValue | undefined {
+export function primaryException(event: MonitorioEvent): ExceptionValue | undefined {
   const values = event.exception?.values;
   if (!values || values.length === 0) return undefined;
   return values[values.length - 1];
 }
 
 export function shouldFilterEvent(
-  event: CronitorEvent,
-  options: Pick<CronitorBrowserOptions, 'ignoreErrors' | 'ignoreErrorsDefaults' | 'denyUrls' | 'allowUrls'>,
+  event: MonitorioEvent,
+  options: Pick<MonitorioBrowserOptions, 'ignoreErrors' | 'ignoreErrorsDefaults' | 'denyUrls' | 'allowUrls'>,
 ): boolean {
   const ignorePatterns: Array<string | RegExp> = [];
   if (options.ignoreErrorsDefaults !== false) {
@@ -105,7 +105,7 @@ function sameFrames(a?: StackFrame[], b?: StackFrame[]): boolean {
   return true;
 }
 
-export function isDuplicateEvent(current: CronitorEvent, previous: CronitorEvent | null): boolean {
+export function isDuplicateEvent(current: MonitorioEvent, previous: MonitorioEvent | null): boolean {
   if (!previous) return false;
 
   const curExc = primaryException(current);

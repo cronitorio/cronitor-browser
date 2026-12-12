@@ -27,10 +27,10 @@ test('flush() resolves true once the ingest host answered, and at once when idle
   const ctx = await suite.open(t);
   await ctx.init();
 
-  assert.equal(await ctx.page.evaluate(() => window.Cronitor.flush()), true);
+  assert.equal(await ctx.page.evaluate(() => window.Monitorio.flush()), true);
   const drained = await ctx.page.evaluate(() => {
-    for (let i = 0; i < 5; i++) window.Cronitor.captureMessage(`flush ${i}`);
-    return window.Cronitor.flush();
+    for (let i = 0; i < 5; i++) window.Monitorio.captureMessage(`flush ${i}`);
+    return window.Monitorio.flush();
   });
 
   assert.equal(drained, true);
@@ -43,14 +43,14 @@ test('flush(timeout) resolves false while a delivery is pending and true after i
   const release = ctx.sink.hold();
 
   const early = await ctx.page.evaluate(() => {
-    window.Cronitor.captureMessage('slow delivery');
-    return window.Cronitor.flush(50);
+    window.Monitorio.captureMessage('slow delivery');
+    return window.Monitorio.flush(50);
   });
   assert.equal(early, false);
   assert.equal(ctx.sink.envelopes.length, 1, 'the request was made, only the answer is late');
 
   release();
-  assert.equal(await ctx.page.evaluate(() => window.Cronitor.flush(5000)), true);
+  assert.equal(await ctx.page.evaluate(() => window.Monitorio.flush(5000)), true);
 });
 
 test('close() delivers what is pending, then the SDK captures nothing', async (t) => {
@@ -68,7 +68,7 @@ test('close() delivers what is pending, then the SDK captures nothing', async (t
   await ctx.init();
 
   const closed = await ctx.page.evaluate(async () => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.captureMessage('sent before close');
     const result = await C.close();
     return { result, sendsAtClose: window.sends };
@@ -77,7 +77,7 @@ test('close() delivers what is pending, then the SDK captures nothing', async (t
   assert.deepEqual(ctx.sink.events.map(textOf), ['sent before close']);
 
   const after = await ctx.page.evaluate(async () => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     const ids = [C.captureMessage('after close'), C.captureException(new Error('after close'))];
     C.addBreadcrumb({ message: 'after close' });
     C.setTag('after', 'close');
@@ -98,7 +98,7 @@ test('close() delivers what is pending, then the SDK captures nothing', async (t
 test('init() after close() starts a working SDK again', async (t) => {
   const ctx = await suite.open(t);
   await ctx.init({ environment: 'first' });
-  await ctx.page.evaluate(() => window.Cronitor.close());
+  await ctx.page.evaluate(() => window.Monitorio.close());
   await ctx.init({ environment: 'second' });
 
   await runInlineScript(ctx.page, `app.throwError('after restart')`);
@@ -113,7 +113,7 @@ test('a second init() replaces the first: new options, an empty scope, one event
   const ctx = await suite.open(t);
   await ctx.init({ environment: 'first', release: 'web@1' });
   await ctx.page.evaluate(() => {
-    const C = window.Cronitor;
+    const C = window.Monitorio;
     C.setTag('from', 'first');
     C.setUser({ id: 'first-user' });
     C.addBreadcrumb({ message: 'first crumb' });
@@ -129,7 +129,7 @@ test('a second init() replaces the first: new options, an empty scope, one event
   await ctx.sink.waitForEvents(2);
   await ctx.page.evaluate(() => {
     console.log('one console call');
-    window.Cronitor.captureMessage('message after re-init');
+    window.Monitorio.captureMessage('message after re-init');
   });
   const events = await ctx.settle();
 
@@ -157,7 +157,7 @@ test('an event captured just before the page navigates away is delivered', async
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    window.Cronitor.captureException(window.app.makeError('captured while leaving'));
+    window.Monitorio.captureException(window.app.makeError('captured while leaving'));
     location.href = '/?next=1';
   });
   await ctx.page.waitForURL(`${ctx.site.url}/?next=1`);
@@ -172,9 +172,9 @@ test('events captured in pagehide and visibilitychange handlers are delivered', 
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    window.addEventListener('pagehide', () => window.Cronitor.captureMessage('captured in pagehide'));
+    window.addEventListener('pagehide', () => window.Monitorio.captureMessage('captured in pagehide'));
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') window.Cronitor.captureMessage('captured when hidden');
+      if (document.visibilityState === 'hidden') window.Monitorio.captureMessage('captured when hidden');
     });
   });
   await ctx.page.goto(`${ctx.site.url}/?next=2`);
@@ -212,8 +212,8 @@ async function waitForEnvelope(sink, matches) {
 }
 
 function makeLargeEvent() {
-  for (let i = 1; i <= 30; i++) window.Cronitor.addBreadcrumb({ category: 'app', message: `step ${i}` });
-  for (let i = 0; i < 25; i++) window.Cronitor.setExtra(`k${i}`, String(i % 10).repeat(4000));
+  for (let i = 1; i <= 30; i++) window.Monitorio.addBreadcrumb({ category: 'app', message: `step ${i}` });
+  for (let i = 0; i < 25; i++) window.Monitorio.setExtra(`k${i}`, String(i % 10).repeat(4000));
 }
 
 for (const [label, listenFirst] of [
@@ -224,7 +224,7 @@ for (const [label, listenFirst] of [
     const ctx = await suite.open(t);
     const listen = () =>
       ctx.page.evaluate(() => {
-        window.addEventListener('pagehide', () => window.Cronitor.captureMessage('large, captured in pagehide'));
+        window.addEventListener('pagehide', () => window.Monitorio.captureMessage('large, captured in pagehide'));
       });
 
     if (listenFirst) await listen();
@@ -250,7 +250,7 @@ test('a large event that is in flight when the page goes away is sent again in a
   t.after(release);
 
   await ctx.page.evaluate(makeLargeEvent);
-  await ctx.page.evaluate(() => window.Cronitor.captureMessage('large, in flight'));
+  await ctx.page.evaluate(() => window.Monitorio.captureMessage('large, in flight'));
   const [first] = await ctx.sink.waitForEnvelopes(1);
   assert.ok(first.raw.length > 100_000, 'too large for a keepalive request');
   await ctx.page.goto(`${ctx.site.url}/?next=5`);
@@ -270,8 +270,8 @@ test('large events sent one after the other all arrive', async (t) => {
     const padding = {};
     for (let i = 0; i < 12; i++) padding[`k${i}`] = String(i % 10).repeat(4000);
     for (let i = 0; i < 4; i++) {
-      window.Cronitor.captureMessage(`in a row ${i}`, { extra: padding });
-      await window.Cronitor.flush(5000);
+      window.Monitorio.captureMessage(`in a row ${i}`, { extra: padding });
+      await window.Monitorio.flush(5000);
     }
   });
   const events = await ctx.settle();
@@ -289,7 +289,7 @@ test('many events captured in one tick all arrive, also when they exceed the kee
   await ctx.page.evaluate(() => {
     const padding = {};
     for (let i = 0; i < 5; i++) padding[`k${i}`] = String(i).repeat(4000);
-    for (let i = 0; i < 12; i++) window.Cronitor.captureMessage(`bulk ${i}`, { extra: padding });
+    for (let i = 0; i < 12; i++) window.Monitorio.captureMessage(`bulk ${i}`, { extra: padding });
   });
   const events = await ctx.settle();
 
@@ -318,11 +318,11 @@ test('a delivery is a keepalive POST without credentials until 60 KB are in flig
   await ctx.init();
 
   await ctx.page.evaluate(async () => {
-    window.Cronitor.captureMessage('small');
-    await window.Cronitor.flush();
+    window.Monitorio.captureMessage('small');
+    await window.Monitorio.flush();
     const padding = {};
     for (let i = 0; i < 6; i++) padding[`k${i}`] = String(i).repeat(4000);
-    for (let i = 0; i < 4; i++) window.Cronitor.captureMessage(`large ${i}`, { extra: padding });
+    for (let i = 0; i < 4; i++) window.Monitorio.captureMessage(`large ${i}`, { extra: padding });
   });
   const events = await ctx.settle();
   const [small, ...large] = (await ctx.page.evaluate(() => window.sdkRequests)).slice(0, 5);
@@ -346,7 +346,7 @@ test('at most 30 deliveries are in flight; further events are dropped', async (t
 
   // No delivery can finish while this loop runs, so the 31st event finds the queue full.
   await ctx.page.evaluate(() => {
-    for (let i = 0; i < 35; i++) window.Cronitor.captureMessage(`burst ${i}`);
+    for (let i = 0; i < 35; i++) window.Monitorio.captureMessage(`burst ${i}`);
   });
   await ctx.flush();
 
@@ -364,11 +364,11 @@ test('after a 429 the SDK stops sending for the time the server asks', async (t)
   ctx.sink.respond = { status: 429, headers: { 'Retry-After': '60' } };
 
   await ctx.page.evaluate(async () => {
-    window.Cronitor.captureMessage('rate limited');
-    await window.Cronitor.flush();
-    window.Cronitor.captureMessage('dropped while limited 1');
-    window.Cronitor.captureException(new Error('dropped while limited 2'));
-    await window.Cronitor.flush();
+    window.Monitorio.captureMessage('rate limited');
+    await window.Monitorio.flush();
+    window.Monitorio.captureMessage('dropped while limited 1');
+    window.Monitorio.captureException(new Error('dropped while limited 2'));
+    await window.Monitorio.flush();
   });
 
   assert.deepEqual(ctx.sink.events.map(textOf), ['rate limited'], 'no retry and no further request');
@@ -381,10 +381,10 @@ test('a 500 from the ingest host is not retried, not reported and leaves no brea
   ctx.sink.respond = { status: 500, headers: {} };
 
   await ctx.page.evaluate(async () => {
-    window.Cronitor.captureMessage('first');
-    await window.Cronitor.flush();
-    window.Cronitor.captureMessage('second');
-    await window.Cronitor.flush();
+    window.Monitorio.captureMessage('first');
+    await window.Monitorio.flush();
+    window.Monitorio.captureMessage('second');
+    await window.Monitorio.flush();
   });
 
   assert.deepEqual(ctx.sink.events.map(textOf).sort(), ['first', 'second']);
@@ -404,10 +404,10 @@ test('debug: true logs delivery problems without turning them into breadcrumbs',
   ctx.sink.respond = { status: 500, headers: {} };
 
   await ctx.page.evaluate(async () => {
-    window.Cronitor.captureMessage('first');
-    await window.Cronitor.flush();
-    window.Cronitor.captureMessage('second');
-    await window.Cronitor.flush();
+    window.Monitorio.captureMessage('first');
+    await window.Monitorio.flush();
+    window.Monitorio.captureMessage('second');
+    await window.Monitorio.flush();
   });
 
   const warnings = ctx.consoleMessages.filter((m) => m.type === 'warning').map((m) => m.text);
@@ -424,7 +424,7 @@ test('an unreachable ingest host causes no error in the page and no event about 
 
   const seen = await ctx.page.evaluate(
     async ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       const built = [];
       C.init({
         ingestKey,
@@ -462,7 +462,7 @@ test('a custom transport receives the envelope instead of the network', async (t
 
   const calls = await ctx.page.evaluate(
     async ([ingestKey, ingestUrl]) => {
-      const C = window.Cronitor;
+      const C = window.Monitorio;
       const seen = [];
       C.init({
         ingestKey,

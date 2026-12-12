@@ -1,6 +1,6 @@
 // Entry of a small application bundle: esbuild bundles the SDK into it, minifies it and
 // injects a debug ID, the way a real application build would.
-import * as Cronitor from '@monitorio/browser';
+import * as Monitorio from '@monitorio/browser';
 
 function failInBundle(message) {
   throw new Error(message);
@@ -12,5 +12,5 @@ function failLater(message) {
   }, 0);
 }
 
-window.Cronitor = Cronitor;
+window.Monitorio = Monitorio;
 window.bundled = { failInBundle, failLater };

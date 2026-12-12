@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildExceptionValues } from '../src/client';
 import { parseStack } from '../src/stack';
 
-const CHILD_FLAG = 'CRONITOR_STACK_TIMING_CHILD';
+const CHILD_FLAG = 'MONITORIO_STACK_TIMING_CHILD';
 // The parser needs a few milliseconds for each case. The limit leaves room for a loaded machine
 // and is still far below what the old backtracking patterns needed (seconds to hours).
 const CASE_LIMIT_MS = 250;
@@ -91,7 +91,7 @@ function timingCases(): TimingCase[] {
     { label: '1 MB of empty lines', stack: () => '\n'.repeat(MB) },
     { label: '1 MB of short Gecko frames', stack: () => fill('f@https://h/a.js:1:2', MB) },
     { label: '1 MB of short V8 frames', stack: () => `Error: x\n${fill('    at f (https://h/a.js:1:2)', MB)}` },
-    { label: '1 MB of SDK frames', stack: () => `Error: x\n${fill('    at __cronitor_wrap__ (https://h/a.js:1:2)', MB)}` },
+    { label: '1 MB of SDK frames', stack: () => `Error: x\n${fill('    at __monitorio_wrap__ (https://h/a.js:1:2)', MB)}` },
     { label: 'one line of 1 MB without whitespace', stack: () => `Error: x\n    at f (https://h/${'a'.repeat(MB)}.js:1:2)` },
   );
   // A real error whose message holds request input, as the client passes it to the parser.
@@ -165,7 +165,7 @@ describe('parseStack with hostile input', () => {
     const gecko = [];
     for (let i = 1; i <= 120; i++) {
       v8.push(`    at f${i} (https://app.example.com/a.js:${i}:1)`);
-      if (i % 3 === 0) v8.push('    at __cronitor_wrap__ (https://app.example.com/sdk.js:1:1)');
+      if (i % 3 === 0) v8.push('    at __monitorio_wrap__ (https://app.example.com/sdk.js:1:1)');
       gecko.push(`f${i}@https://app.example.com/a.js:${i}:1`);
     }
     const expected = [];
@@ -193,7 +193,7 @@ describe('parseStack with hostile input', () => {
   });
 
   it('keeps SDK frames when the stack holds nothing else', () => {
-    const stack = `Error: x\n${lines('    at __cronitor_wrap__ (https://app.example.com/sdk.js:1:1)', 3)}`;
+    const stack = `Error: x\n${lines('    at __monitorio_wrap__ (https://app.example.com/sdk.js:1:1)', 3)}`;
     assert.equal(parseStack(stack).length, 3);
     assert.equal(parseStack(stack)[0].in_app, false);
   });

@@ -8,7 +8,7 @@ const MAX_LINES_PER_END = 1000;
 // A V8 stack starts with "Name: message". The name part is short.
 const MAX_HEADER_NAME_LENGTH = 256;
 
-const SDK_MARKER = '__cronitor_';
+const SDK_MARKER = '__monitorio_';
 const NON_APP_RE =
   /(?:^|[\\/])node_modules(?:[\\/]|$)|^(?:chrome-extension|moz-extension|safari-extension|safari-web-extension):\/\/|^(?:node:|internal\/)|^\[native code\]$/;
 

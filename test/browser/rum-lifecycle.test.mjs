@@ -13,7 +13,7 @@ test('a prerendered page (Speculation Rules) sends its Pageview when the visitor
     Object.defineProperty(document, 'prerendering', { get: () => true, configurable: true });
   });
   await ctx.load({ trackMode: 'pageload', autoTrackCoreWebVitals: false });
-  await ctx.page.evaluate(() => window.CronitorRum.track('Signup'));
+  await ctx.page.evaluate(() => window.MonitorioRum.track('Signup'));
   assert.deepEqual(await ctx.rum.settle(ctx.page), [], 'a speculative load is not a visit');
 
   await ctx.page.evaluate(() => {
@@ -60,11 +60,11 @@ test('config({ trackMode }) after the start stops and restarts the History API P
   await ctx.rum.waitForEvents(1);
 
   await ctx.page.evaluate(() => {
-    window.CronitorRum.config({ trackMode: 'off' });
+    window.MonitorioRum.config({ trackMode: 'off' });
     history.pushState({}, '', '/a');
-    window.CronitorRum.config({ trackMode: 'pageload' });
+    window.MonitorioRum.config({ trackMode: 'pageload' });
     history.pushState({}, '', '/b');
-    window.CronitorRum.config({ trackMode: 'history' });
+    window.MonitorioRum.config({ trackMode: 'history' });
     history.pushState({}, '', '/c');
   });
   await ctx.rum.waitForEvents(2);
@@ -76,11 +76,11 @@ test('the navigation timings go with the first Pageview that is sent, not the fi
   const ctx = await openRum(suite, t);
   await ctx.load({ enabled: false, autoTrackCoreWebVitals: false });
   await ctx.page.evaluate(() => {
-    window.CronitorRum.track('Pageview');
-    window.CronitorRum.config({ enabled: true });
-    window.CronitorRum.track('Pageview');
+    window.MonitorioRum.track('Pageview');
+    window.MonitorioRum.config({ enabled: true });
+    window.MonitorioRum.track('Pageview');
     history.replaceState({}, '', '/second');
-    window.CronitorRum.track('Pageview');
+    window.MonitorioRum.track('Pageview');
   });
   const events = await ctx.rum.waitForEvents(2);
   assert.equal(typeof events[0].page_load_total, 'number');

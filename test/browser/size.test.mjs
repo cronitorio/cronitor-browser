@@ -13,7 +13,7 @@ test('a single huge value is cut, so the event needs no trimming', async (t) => 
   await ctx.page.evaluate(() => {
     const wide = {};
     for (let i = 0; i < 500; i++) wide[`key${i}`] = i;
-    window.Cronitor.captureMessage('huge values', {
+    window.Monitorio.captureMessage('huge values', {
       extra: { blob: 'x'.repeat(1_000_000), wide, list: Array.from({ length: 1000 }, (_, i) => i) },
     });
   });
@@ -34,7 +34,7 @@ test('an event over 200 KB because of extra data loses its largest extra values'
   await ctx.page.evaluate(() => {
     const extra = { small: 'kept' };
     for (let i = 0; i < 100; i++) extra[`big${i}`] = String(i % 10).repeat(4000);
-    window.Cronitor.captureException(window.app.makeError('too much extra'), { extra });
+    window.Monitorio.captureException(window.app.makeError('too much extra'), { extra });
   });
   await ctx.settle();
 
@@ -56,9 +56,9 @@ test('an event over 200 KB because of breadcrumbs keeps the newest 20', async (t
 
   await ctx.page.evaluate(() => {
     for (let i = 1; i <= 100; i++) {
-      window.Cronitor.addBreadcrumb({ message: `crumb ${i}`, data: { payload: 'b'.repeat(3000) } });
+      window.Monitorio.addBreadcrumb({ message: `crumb ${i}`, data: { payload: 'b'.repeat(3000) } });
     }
-    window.Cronitor.captureMessage('too many breadcrumbs');
+    window.Monitorio.captureMessage('too many breadcrumbs');
   });
   await ctx.settle();
 
@@ -78,8 +78,8 @@ test('breadcrumbs go entirely when the newest 20 are still too large', async (t)
   await ctx.page.evaluate(() => {
     const data = {};
     for (let i = 0; i < 4; i++) data[`field${i}`] = 'b'.repeat(4000);
-    for (let i = 1; i <= 100; i++) window.Cronitor.addBreadcrumb({ message: `crumb ${i}`, data });
-    window.Cronitor.captureMessage('very large breadcrumbs');
+    for (let i = 1; i <= 100; i++) window.Monitorio.addBreadcrumb({ message: `crumb ${i}`, data });
+    window.Monitorio.captureMessage('very large breadcrumbs');
   });
   await ctx.settle();
 
@@ -96,8 +96,8 @@ test('a large application context is dropped before the browser and os contexts'
   await ctx.page.evaluate(() => {
     const state = {};
     for (let i = 0; i < 100; i++) state[`slice${i}`] = 's'.repeat(4000);
-    window.Cronitor.setContext('state', state);
-    window.Cronitor.captureMessage('large context');
+    window.Monitorio.setContext('state', state);
+    window.Monitorio.captureMessage('large context');
   });
   await ctx.settle();
 
@@ -114,9 +114,9 @@ test('one large extra value is cut and the breadcrumbs stay', async (t) => {
   await ctx.init();
 
   await ctx.page.evaluate(() => {
-    for (let i = 1; i <= 30; i++) window.Cronitor.addBreadcrumb({ category: 'app', message: `step ${i}` });
-    window.Cronitor.setExtra('dump', Array.from({ length: 80 }, (_, i) => String(i % 10).repeat(4000)));
-    window.Cronitor.captureMessage('one large extra');
+    for (let i = 1; i <= 30; i++) window.Monitorio.addBreadcrumb({ category: 'app', message: `step ${i}` });
+    window.Monitorio.setExtra('dump', Array.from({ length: 80 }, (_, i) => String(i % 10).repeat(4000)));
+    window.Monitorio.captureMessage('one large extra');
   });
   await ctx.settle();
 
@@ -133,7 +133,7 @@ test('one large extra value is cut and the breadcrumbs stay', async (t) => {
 for (const [label, code, check] of [
   [
     'tags',
-    `const tags = {}; for (let i = 0; i < 200; i++) tags['tag' + i] = 't'.repeat(4000); Cronitor.setTags(tags);`,
+    `const tags = {}; for (let i = 0; i < 200; i++) tags['tag' + i] = 't'.repeat(4000); Monitorio.setTags(tags);`,
     (event) => {
       assert.equal(Object.keys(event.tags).length, 50);
       assert.equal(event.tags.tag0, 't'.repeat(400));
@@ -141,7 +141,7 @@ for (const [label, code, check] of [
   ],
   [
     'the user',
-    `const user = { id: 'u1' }; for (let i = 0; i < 199; i++) user['field' + i] = 'u'.repeat(4000); Cronitor.setUser(user);`,
+    `const user = { id: 'u1' }; for (let i = 0; i < 199; i++) user['field' + i] = 'u'.repeat(4000); Monitorio.setUser(user);`,
     (event) => {
       assert.equal(Object.keys(event.user).length, 50);
       assert.equal(event.user.id, 'u1');
@@ -150,7 +150,7 @@ for (const [label, code, check] of [
   ],
   [
     'the fingerprint',
-    `Cronitor.withScope((scope) => { scope.setFingerprint(Array.from({ length: 100 }, () => 'f'.repeat(4000))); Cronitor.captureMessage('oversize'); });`,
+    `Monitorio.withScope((scope) => { scope.setFingerprint(Array.from({ length: 100 }, () => 'f'.repeat(4000))); Monitorio.captureMessage('oversize'); });`,
     (event) => {
       assert.equal(event.fingerprint.length, 32);
       assert.equal(event.fingerprint[0], 'f'.repeat(1024));
@@ -158,7 +158,7 @@ for (const [label, code, check] of [
   ],
   [
     'a context of the SDK',
-    `const big = {}; for (let i = 0; i < 200; i++) big['k' + i] = 'c'.repeat(4000); Cronitor.setContext('browser', big);`,
+    `const big = {}; for (let i = 0; i < 200; i++) big['k' + i] = 'c'.repeat(4000); Monitorio.setContext('browser', big);`,
     (event) => {
       assert.equal(event.extra._trimmed, true);
       assert.equal('browser' in event.contexts, false);
@@ -170,10 +170,10 @@ for (const [label, code, check] of [
     const ctx = await suite.open(t);
     await ctx.init();
     await ctx.page.evaluate((source) => {
-      new Function('Cronitor', source)(window.Cronitor);
-      window.Cronitor.captureMessage('oversize');
+      new Function('Monitorio', source)(window.Monitorio);
+      window.Monitorio.captureMessage('oversize');
       // The marker event of settle() is to be a small one.
-      window.Cronitor.setUser(null);
+      window.Monitorio.setUser(null);
     }, code);
     await ctx.settle();
     const envelope = ctx.sink.envelopes.find((e) => e.event.message === 'oversize');
@@ -188,7 +188,7 @@ test('an event that cannot be trimmed to the limit is not sent', async (t) => {
   // Nothing trims the request. The SDK does not build one this large: a hook does it here.
   await ctx.page.evaluate(
     ([ingestKey, ingestUrl]) => {
-      window.Cronitor.init({
+      window.Monitorio.init({
         ingestKey,
         ingestUrl,
         debug: true,
@@ -199,7 +199,7 @@ test('an event that cannot be trimmed to the limit is not sent', async (t) => {
           return { ...event, request: { ...event.request, headers } };
         },
       });
-      window.Cronitor.captureMessage('request too large');
+      window.Monitorio.captureMessage('request too large');
     },
     [INGEST_KEY, ctx.sink.url],
   );

@@ -1,4 +1,4 @@
-import type { CronitorEvent, TransportFn, TransportResponse } from './types.js';
+import type { MonitorioEvent, TransportFn, TransportResponse } from './types.js';
 import { parseRateLimitMs, serializeEnvelope } from './protocol.js';
 import { MAX_EVENT_BYTES } from './serialize.js';
 
@@ -26,7 +26,7 @@ interface PendingItem {
   url: string;
   body: string;
   bytes: number;
-  event: CronitorEvent;
+  event: MonitorioEvent;
   /** The request is a keepalive request: its bytes are counted, and it survives the page. */
   keepalive: boolean;
   /** The event went out a second time when the page was hidden. */
@@ -75,7 +75,7 @@ export class BrowserTransport {
     return this.rateLimitedUntil > now;
   }
 
-  public send(event: CronitorEvent): Promise<void> | null {
+  public send(event: MonitorioEvent): Promise<void> | null {
     const now = Date.now();
     if (this.rateLimitedUntil > now) {
       this.dropped += 1;

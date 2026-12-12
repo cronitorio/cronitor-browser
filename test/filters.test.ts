@@ -1,13 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CronitorClient } from '../src/client';
-import type { CronitorEvent } from '../src/types';
+import { MonitorioClient } from '../src/client';
+import type { MonitorioEvent } from '../src/types';
 
 function makeClient(
-  opts: Partial<ConstructorParameters<typeof CronitorClient>[0]> = {},
-): { client: CronitorClient; events: CronitorEvent[] } {
-  const events: CronitorEvent[] = [];
-  const client = new CronitorClient(
+  opts: Partial<ConstructorParameters<typeof MonitorioClient>[0]> = {},
+): { client: MonitorioClient; events: MonitorioEvent[] } {
+  const events: MonitorioEvent[] = [];
+  const client = new MonitorioClient(
     {
       ingestKey: '0123456789abcdef0123456789abcdef',
       ingestUrl: 'http://127.0.0.1:9999',
@@ -28,7 +28,7 @@ describe('filtering, dedupe, sampleRate, and beforeSend', () => {
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args);
     try {
-      const client = new CronitorClient({}, { installBrowserHooks: false });
+      const client = new MonitorioClient({}, { installBrowserHooks: false });
       assert.equal(client.enabled, false);
       assert.equal(client.captureException(new Error('nope')), null);
       assert.equal(client.captureMessage('nope'), null);

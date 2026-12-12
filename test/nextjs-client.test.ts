@@ -2,7 +2,7 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { close, init, captureMessage, onRouterTransitionStart } from '../src/nextjs';
-import type { CronitorBrowserOptions, CronitorEvent } from '../src/types';
+import type { MonitorioBrowserOptions, MonitorioEvent } from '../src/types';
 
 const g = globalThis as Record<string, unknown>;
 const savedLocation = g.location;
@@ -12,8 +12,8 @@ function at(path: string): void {
   g.location = { href: url.href, origin: url.origin, pathname: url.pathname, search: url.search, hash: url.hash };
 }
 
-function start(options: Partial<CronitorBrowserOptions> = {}): CronitorEvent[] {
-  const events: CronitorEvent[] = [];
+function start(options: Partial<MonitorioBrowserOptions> = {}): MonitorioEvent[] {
+  const events: MonitorioEvent[] = [];
   init({
     ingestKey: '0'.repeat(32),
     ingestUrl: 'http://127.0.0.1:9',
@@ -26,7 +26,7 @@ function start(options: Partial<CronitorBrowserOptions> = {}): CronitorEvent[] {
   return events;
 }
 
-function navigations(event: CronitorEvent): unknown[] {
+function navigations(event: MonitorioEvent): unknown[] {
   return (event.breadcrumbs ?? []).filter((b) => b.category === 'navigation').map((b) => b.data);
 }
 

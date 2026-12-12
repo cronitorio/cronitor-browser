@@ -2,8 +2,8 @@ import type {
   Breadcrumb,
   BreadcrumbHint,
   CaptureContext,
-  CronitorBrowserOptions,
-  CronitorEvent,
+  MonitorioBrowserOptions,
+  MonitorioEvent,
   EventHint,
   ExceptionValue,
   Mechanism,
@@ -32,13 +32,13 @@ import {
 const MAX_CHAIN_DEPTH = 10;
 const MAX_TYPE_LEN = 128;
 const MAX_VALUE_LEN = 4000;
-const CAPTURED_SYMBOL = Symbol.for('cronitor.browser.captured');
-const CAPTURED_EVENT_ID_SYMBOL = Symbol.for('cronitor.browser.capturedEventId');
-const GLOBAL_STATE_KEY = Symbol.for('cronitor.browser.state');
+const CAPTURED_SYMBOL = Symbol.for('monitorio.browser.captured');
+const CAPTURED_EVENT_ID_SYMBOL = Symbol.for('monitorio.browser.capturedEventId');
+const GLOBAL_STATE_KEY = Symbol.for('monitorio.browser.state');
 const PRIMITIVE_CAPTURE_TTL_MS = 2000;
 
 interface GlobalSdkState {
-  client: CronitorClient | null;
+  client: MonitorioClient | null;
   captured: WeakSet<object>;
   capturedEventIds: WeakMap<object, string>;
   lastCapturedPrimitive: { value: unknown; eventId: string; ts: number } | null;
@@ -57,11 +57,11 @@ function getGlobalState(): GlobalSdkState {
   return g[GLOBAL_STATE_KEY]!;
 }
 
-export function getActiveClient(): CronitorClient | null {
+export function getActiveClient(): MonitorioClient | null {
   return getGlobalState().client;
 }
 
-export function setActiveClient(client: CronitorClient | null): void {
+export function setActiveClient(client: MonitorioClient | null): void {
   const state = getGlobalState();
   state.client = client;
   state.lastCapturedPrimitive = null;
@@ -255,15 +255,15 @@ export function buildExceptionValues(
 /** How long an async `beforeSend` may take, the same as one request to the ingest host. */
 const HOOK_TIMEOUT_MS = 30_000;
 
-export class CronitorClient {
-  public readonly options: CronitorBrowserOptions;
+export class MonitorioClient {
+  public readonly options: MonitorioBrowserOptions;
   public readonly enabled: boolean;
   public readonly credentials: ResolvedCredentials | null;
   public readonly scope = new Scope();
   /** The scopes of the `withScope` callbacks that are running, the innermost last. */
   private scopeStack: Scope[] = [];
   private transport: BrowserTransport | null = null;
-  private lastEvent: CronitorEvent | null = null;
+  private lastEvent: MonitorioEvent | null = null;
   private _lastEventId: string | null = null;
   private isCapturing = false;
   /** True while `beforeBreadcrumb` or `beforeSend` runs: what a hook does is not recorded. */
@@ -280,7 +280,7 @@ export class CronitorClient {
   private sampleRate = 1;
 
   constructor(
-    options: CronitorBrowserOptions,
+    options: MonitorioBrowserOptions,
     config: { installBrowserHooks?: boolean; sdkName?: string; hookTimeoutMs?: number } = {},
   ) {
     this.options = options;
@@ -511,7 +511,7 @@ export class CronitorClient {
     }
   }
 
-  private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): CronitorEvent {
+  private _buildBaseEvent(level: SeverityLevel, hint?: EventHint): MonitorioEvent {
     const scope = hint?.captureContext ? this.currentScope().clone() : this.currentScope();
     if (hint?.captureContext) {
       scope.applyContext(hint.captureContext);
@@ -540,7 +540,7 @@ export class CronitorClient {
     const tags: Record<string, string> = { ...scope.tags, ...(hint?.tags || {}) };
     const extra: Record<string, unknown> = { ...scope.extra, ...(hint?.extra || {}) };
 
-    const event: CronitorEvent = {
+    const event: MonitorioEvent = {
       event_id: eventId,
       timestamp: nowSeconds(),
       level: normalizeLevel(level, 'error'),
@@ -574,7 +574,7 @@ export class CronitorClient {
     return event;
   }
 
-  private _processAndSend(event: CronitorEvent, hint: EventHint): string | null {
+  private _processAndSend(event: MonitorioEvent, hint: EventHint): string | null {
     const sampleRate = this.sampleRate;
     if (sampleRate < 1) {
       if (sampleRate <= 0 || Math.random() >= sampleRate) {
@@ -595,7 +595,7 @@ export class CronitorClient {
 
     const beforeSend = this.options.beforeSend;
     if (typeof beforeSend === 'function') {
-      let modified: CronitorEvent | null | Promise<CronitorEvent | null>;
+      let modified: MonitorioEvent | null | Promise<MonitorioEvent | null>;
       try {
         const given = event;
         modified = this._callHook(() => beforeSend(given, hint));
@@ -604,9 +604,9 @@ export class CronitorClient {
         return null;
       }
 
-      if (modified && typeof (modified as Promise<CronitorEvent | null>).then === 'function') {
+      if (modified && typeof (modified as Promise<MonitorioEvent | null>).then === 'function') {
         this._lastEventId = event.event_id;
-        const pending = this._withDeadline(modified as Promise<CronitorEvent | null>)
+        const pending = this._withDeadline(modified as Promise<MonitorioEvent | null>)
           .then((resolved) => {
             if (!resolved) return;
             this.lastEvent = resolved;
@@ -627,7 +627,7 @@ export class CronitorClient {
         if (this.options.debug) this.nativeWarn('[monitorio-browser] Event dropped by beforeSend.');
         return null;
       }
-      event = modified as CronitorEvent;
+      event = modified as MonitorioEvent;
     }
 
     this.lastEvent = event;

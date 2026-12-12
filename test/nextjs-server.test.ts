@@ -6,16 +6,16 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import * as Cronitor from '../src/nextjs-server';
-import type { CronitorEvent } from '../src/types';
+import * as Monitorio from '../src/nextjs-server';
+import type { MonitorioEvent } from '../src/types';
 
 const INGEST_KEY = '0'.repeat(32); // fake key: the transport below never opens a connection
 
 // The uncaught-exception tests run this file again as a plain script (not as a
 // test): a process that dies of an uncaught exception cannot be a test.
-const CHILD_MODE = process.env.CRONITOR_SERVER_TEST_CHILD;
+const CHILD_MODE = process.env.MONITORIO_SERVER_TEST_CHILD;
 if (CHILD_MODE) {
-  Cronitor.init({
+  Monitorio.init({
     ingestKey: INGEST_KEY,
     captureUncaughtExceptions: CHILD_MODE !== 'off',
     transport: (request) => {
@@ -39,7 +39,7 @@ const suite: typeof describe = CHILD_MODE ? ((() => undefined) as unknown as typ
 
 function runChild(mode: string) {
   const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
-    env: { ...process.env, CRONITOR_SERVER_TEST_CHILD: mode, NODE_TEST_CONTEXT: '' },
+    env: { ...process.env, MONITORIO_SERVER_TEST_CHILD: mode, NODE_TEST_CONTEXT: '' },
     encoding: 'utf8',
     timeout: 20_000,
   });
@@ -64,9 +64,9 @@ if (!CHILD_MODE && !HAS_BUILTIN_MODULE && typeof alsGlobal.AsyncLocalStorage !==
 const globals = globalThis as Record<symbol, unknown>;
 
 /** Initialises the SDK with a transport that keeps the events in memory. */
-function start(options: Cronitor.NextServerOptions = {}): CronitorEvent[] {
-  const events: CronitorEvent[] = [];
-  Cronitor.init({
+function start(options: Monitorio.NextServerOptions = {}): MonitorioEvent[] {
+  const events: MonitorioEvent[] = [];
+  Monitorio.init({
     ingestKey: INGEST_KEY,
     transport: (request) => {
       events.push(request.event);
@@ -101,17 +101,17 @@ function captureWarnings(): { lines: string[]; restore: () => void } {
   return { lines, restore: () => (console.warn = original) };
 }
 
-const byMessage = (events: CronitorEvent[], message: string) => events.find((e) => e.message === message);
-const byError = (events: CronitorEvent[], value: string) =>
+const byMessage = (events: MonitorioEvent[], message: string) => events.find((e) => e.message === message);
+const byError = (events: MonitorioEvent[], value: string) =>
   events.find((e) => e.exception?.values?.some((v) => v.value === value));
-const crumbs = (event: CronitorEvent | undefined) => (event?.breadcrumbs ?? []).map((c) => c.message);
+const crumbs = (event: MonitorioEvent | undefined) => (event?.breadcrumbs ?? []).map((c) => c.message);
 
 const REQUEST = { path: '/api/x', method: 'GET', headers: {} };
 const CONTEXT = { routerKind: 'App Router', routePath: '/api/x', routeType: 'route' };
 
 if (!CHILD_MODE) {
   afterEach(async () => {
-    await Cronitor.close();
+    await Monitorio.close();
     delete globals[NEXT_REQUEST_CONTEXT];
   });
 }
@@ -122,20 +122,20 @@ suite('Next.js server entry: scope per request', () => {
     await sleep();
     const meet = meetingPoint(2);
     const work = (who: string) =>
-      Cronitor.withScope(async (scope) => {
+      Monitorio.withScope(async (scope) => {
         scope.setExtra('via-scope-argument', who);
-        Cronitor.setUser({ id: who });
-        Cronitor.setTag('who', who);
-        Cronitor.setContext('account', { owner: who });
-        Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+        Monitorio.setUser({ id: who });
+        Monitorio.setTag('who', who);
+        Monitorio.setContext('account', { owner: who });
+        Monitorio.addBreadcrumb({ message: `crumb ${who}` });
         await meet();
         await sleep();
-        Cronitor.captureMessage(`message ${who}`);
-        Cronitor.captureException(new Error(`error ${who}`));
+        Monitorio.captureMessage(`message ${who}`);
+        Monitorio.captureException(new Error(`error ${who}`));
       });
     await Promise.all([work('alice'), work('bob')]);
-    Cronitor.captureMessage('outside');
-    await Cronitor.flush();
+    Monitorio.captureMessage('outside');
+    await Monitorio.flush();
 
     for (const who of ['alice', 'bob']) {
       for (const event of [byMessage(events, `message ${who}`), byError(events, `error ${who}`)]) {
@@ -158,18 +158,18 @@ suite('Next.js server entry: scope per request', () => {
 
   it('applies what is set right after init() to every event, under the data of the request', async () => {
     const events = start();
-    Cronitor.setTag('region', 'eu-1');
-    Cronitor.setTag('who', 'nobody');
-    Cronitor.setContext('deployment', { id: 'd-1' });
+    Monitorio.setTag('region', 'eu-1');
+    Monitorio.setTag('who', 'nobody');
+    Monitorio.setContext('deployment', { id: 'd-1' });
     await sleep();
 
-    await Cronitor.withScope(async () => {
-      Cronitor.setTag('who', 'alice');
+    await Monitorio.withScope(async () => {
+      Monitorio.setTag('who', 'alice');
       await sleep();
-      Cronitor.captureMessage('inside');
+      Monitorio.captureMessage('inside');
     });
-    Cronitor.captureMessage('outside');
-    await Cronitor.flush();
+    Monitorio.captureMessage('outside');
+    await Monitorio.flush();
 
     const inside = byMessage(events, 'inside');
     const outside = byMessage(events, 'outside');
@@ -190,25 +190,25 @@ suite('Next.js server entry: scope per request', () => {
     // Sets the user in a helper, after an await, the way an application reads a session.
     const authenticate = async (who: string) => {
       await sleep(1);
-      Cronitor.setUser({ id: who });
-      Cronitor.setTag('who', who);
+      Monitorio.setUser({ id: who });
+      Monitorio.setTag('who', who);
     };
     const handle = async (who: string | null): Promise<void> => {
       if (!who) {
-        Cronitor.captureMessage('message anonymous');
+        Monitorio.captureMessage('message anonymous');
         return;
       }
       await authenticate(who);
-      Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+      Monitorio.addBreadcrumb({ message: `crumb ${who}` });
       await meet();
-      Cronitor.captureMessage(`message ${who}`);
+      Monitorio.captureMessage(`message ${who}`);
       throw new Error(`error ${who}`);
     };
     const server = http.createServer((req, res) => {
       const who = new URL(req.url ?? '/', 'http://localhost').searchParams.get('who');
       // Like Next.js: the framework awaits the handler and calls the hook itself.
       handle(who)
-        .catch((err) => Cronitor.onRequestError(err, REQUEST, CONTEXT))
+        .catch((err) => Monitorio.onRequestError(err, REQUEST, CONTEXT))
         .then(() => res.end('ok'));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -227,7 +227,7 @@ suite('Next.js server entry: scope per request', () => {
     try {
       await Promise.all([get('/?who=alice'), get('/?who=bob')]);
       await get('/');
-      await Cronitor.flush();
+      await Monitorio.flush();
     } finally {
       agent.destroy();
       await new Promise((resolve) => server.close(resolve));
@@ -260,24 +260,24 @@ suite('Next.js server entry: scope per request', () => {
 
     const authenticate = async (who: string) => {
       await sleep(1);
-      Cronitor.setUser({ id: who });
+      Monitorio.setUser({ id: who });
     };
     const request = (who: string) =>
       platform.run({ waitUntil: () => undefined }, async () => {
         try {
           await authenticate(who);
           await meet();
-          Cronitor.captureMessage(`message ${who}`);
+          Monitorio.captureMessage(`message ${who}`);
           throw new Error(`error ${who}`);
         } catch (err) {
-          await Cronitor.onRequestError(err, REQUEST, CONTEXT);
+          await Monitorio.onRequestError(err, REQUEST, CONTEXT);
         }
       });
     await Promise.all([request('alice'), request('bob')]);
     await platform.run({ waitUntil: () => undefined }, async () => {
-      Cronitor.captureMessage('message anonymous');
+      Monitorio.captureMessage('message anonymous');
     });
-    await Cronitor.flush();
+    await Monitorio.flush();
 
     for (const who of ['alice', 'bob']) {
       assert.deepEqual(byMessage(events, `message ${who}`)?.user, { id: who });
@@ -294,13 +294,13 @@ suite('Next.js server entry: scope per request', () => {
       const events = start();
       await sleep();
       // Neither in a request nor right after init(): for example a timer.
-      Cronitor.setUser({ id: 'alice' });
-      Cronitor.setTag('who', 'alice');
-      Cronitor.setContext('account', { owner: 'alice' });
-      Cronitor.setExtra('k', 'v');
-      Cronitor.addBreadcrumb({ message: 'crumb alice' });
-      Cronitor.captureMessage('message');
-      await Cronitor.flush();
+      Monitorio.setUser({ id: 'alice' });
+      Monitorio.setTag('who', 'alice');
+      Monitorio.setContext('account', { owner: 'alice' });
+      Monitorio.setExtra('k', 'v');
+      Monitorio.addBreadcrumb({ message: 'crumb alice' });
+      Monitorio.captureMessage('message');
+      await Monitorio.flush();
 
       const [event] = events;
       assert.equal(event.user, undefined);
@@ -323,9 +323,9 @@ suite('Next.js server entry: scope per request', () => {
       globals[NEXT_REQUEST_CONTEXT] = { get: () => ({ waitUntil: () => undefined }) };
       const events = start();
       await sleep();
-      Cronitor.setUser({ id: 'alice' });
-      Cronitor.captureMessage('message');
-      await Cronitor.flush();
+      Monitorio.setUser({ id: 'alice' });
+      Monitorio.captureMessage('message');
+      await Monitorio.flush();
       assert.equal(events[0].user, undefined);
       assert.equal(warnings.lines.length, 1);
     } finally {
@@ -345,16 +345,16 @@ suite('Next.js server entry: scope per request', () => {
       await sleep();
       const meet = meetingPoint(2);
       const work = (who: string) =>
-        Cronitor.withScope(async (scope) => {
+        Monitorio.withScope(async (scope) => {
           scope.setTag('who', who);
-          Cronitor.setUser({ id: who });
-          Cronitor.captureMessage(`before await ${who}`);
+          Monitorio.setUser({ id: who });
+          Monitorio.captureMessage(`before await ${who}`);
           await meet();
-          Cronitor.setTag('late', who);
-          Cronitor.captureMessage(`after await ${who}`);
+          Monitorio.setTag('late', who);
+          Monitorio.captureMessage(`after await ${who}`);
         });
       await Promise.all([work('alice'), work('bob')]);
-      await Cronitor.flush();
+      await Monitorio.flush();
 
       for (const who of ['alice', 'bob']) {
         // The synchronous part of withScope works as before.
@@ -390,16 +390,16 @@ suite('Next.js server entry: scope per request', () => {
       const meet = meetingPoint(2);
       const handle = async (who: string): Promise<void> => {
         await sleep(1);
-        Cronitor.setUser({ id: who });
-        Cronitor.setTag('who', who);
-        Cronitor.addBreadcrumb({ message: `crumb ${who}` });
+        Monitorio.setUser({ id: who });
+        Monitorio.setTag('who', who);
+        Monitorio.addBreadcrumb({ message: `crumb ${who}` });
         await meet();
-        Cronitor.captureMessage(`message ${who}`);
+        Monitorio.captureMessage(`message ${who}`);
         // withScope still isolates, across await, because AsyncLocalStorage is there.
-        await Cronitor.withScope(async () => {
-          Cronitor.setTag('scoped', who);
+        await Monitorio.withScope(async () => {
+          Monitorio.setTag('scoped', who);
           await sleep(1);
-          Cronitor.captureMessage(`scoped ${who}`);
+          Monitorio.captureMessage(`scoped ${who}`);
         });
       };
       server = http.createServer((req, res) => {
@@ -418,7 +418,7 @@ suite('Next.js server entry: scope per request', () => {
             .on('error', reject);
         });
       await Promise.all([get('/?who=alice'), get('/?who=bob')]);
-      await Cronitor.flush();
+      await Monitorio.flush();
 
       for (const who of ['alice', 'bob']) {
         // The writes outside withScope belong to no request the SDK can see: ignored, not shared.
@@ -452,10 +452,10 @@ suite('Next.js server entry: duplicates', () => {
     const events = start();
     for (let i = 0; i < 5; i++) {
       // Same message, same stack: only the object differs.
-      await Cronitor.onRequestError(failingRequest(), REQUEST, CONTEXT);
+      await Monitorio.onRequestError(failingRequest(), REQUEST, CONTEXT);
     }
-    for (let i = 0; i < 3; i++) Cronitor.captureMessage('cache miss');
-    await Cronitor.flush();
+    for (let i = 0; i < 3; i++) Monitorio.captureMessage('cache miss');
+    await Monitorio.flush();
     assert.equal(events.filter((e) => e.exception).length, 5);
     assert.equal(events.filter((e) => e.message === 'cache miss').length, 3);
   });
@@ -463,10 +463,10 @@ suite('Next.js server entry: duplicates', () => {
   it('reports one error object once: captureException, then onRequestError for the rethrown error', async () => {
     const events = start();
     const error = failingRequest();
-    const first = Cronitor.captureException(error);
-    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
-    const again = Cronitor.captureException(error);
-    await Cronitor.flush();
+    const first = Monitorio.captureException(error);
+    await Monitorio.onRequestError(error, REQUEST, CONTEXT);
+    const again = Monitorio.captureException(error);
+    await Monitorio.flush();
     assert.equal(events.length, 1);
     assert.equal(events[0].event_id, first);
     assert.equal(again, first, 'the second call returns the id of the event that was sent');
@@ -475,9 +475,9 @@ suite('Next.js server entry: duplicates', () => {
   it('reports one error object every time with dedupe: false', async () => {
     const events = start({ dedupe: false });
     const error = failingRequest();
-    Cronitor.captureException(error);
-    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
-    await Cronitor.flush();
+    Monitorio.captureException(error);
+    await Monitorio.onRequestError(error, REQUEST, CONTEXT);
+    await Monitorio.flush();
     assert.equal(events.length, 2);
   });
 });
@@ -490,8 +490,8 @@ suite('Next.js server entry: delivery and the response', () => {
   function slowIngest() {
     const open: Array<() => void> = [];
     const stuck: Array<() => void> = [];
-    const events: CronitorEvent[] = [];
-    Cronitor.init({
+    const events: MonitorioEvent[] = [];
+    Monitorio.init({
       ingestKey: INGEST_KEY,
       transport: (request) =>
         new Promise((resolve) => {
@@ -519,7 +519,7 @@ suite('Next.js server entry: delivery and the response', () => {
   it('onRequestError does not wait for the delivery on the Node.js runtime', async () => {
     const ingest = slowIngest();
     try {
-      const ms = await elapsed(() => Cronitor.onRequestError(new Error('boom'), REQUEST, CONTEXT));
+      const ms = await elapsed(() => Monitorio.onRequestError(new Error('boom'), REQUEST, CONTEXT));
       assert.ok(ms < 200, `the hook took ${ms} ms`);
       assert.equal(ingest.events.length, 1, 'the delivery has started');
     } finally {
@@ -533,9 +533,9 @@ suite('Next.js server entry: delivery and the response', () => {
     globals[NEXT_REQUEST_CONTEXT] = { get: () => requestContext };
     const ingest = slowIngest();
     try {
-      const ms = await elapsed(() => Cronitor.onRequestError(new Error('boom'), REQUEST, CONTEXT));
+      const ms = await elapsed(() => Monitorio.onRequestError(new Error('boom'), REQUEST, CONTEXT));
       assert.ok(ms < 200, `the hook took ${ms} ms`);
-      Cronitor.captureMessage('manual');
+      Monitorio.captureMessage('manual');
       assert.equal(held.length, 2, 'one waitUntil call per event');
 
       let settled = false;
@@ -555,12 +555,12 @@ suite('Next.js server entry: delivery and the response', () => {
     const ingest = slowIngest();
     try {
       // An older delivery that does not complete must not hold the next one back.
-      Cronitor.captureMessage('stuck');
+      Monitorio.captureMessage('stuck');
       setTimeout(() => ingest.answer(), 100);
-      const answered = await elapsed(() => Cronitor.onRequestError(new Error('first'), REQUEST, CONTEXT));
+      const answered = await elapsed(() => Monitorio.onRequestError(new Error('first'), REQUEST, CONTEXT));
       assert.ok(answered >= 90 && answered < 1000, `the hook took ${answered} ms for a delivery of 100 ms`);
 
-      const hanging = await elapsed(() => Cronitor.onRequestError(new Error('second'), REQUEST, CONTEXT));
+      const hanging = await elapsed(() => Monitorio.onRequestError(new Error('second'), REQUEST, CONTEXT));
       assert.ok(hanging >= 1900 && hanging < 3000, `the hook took ${hanging} ms for a delivery that hangs`);
     } finally {
       ingest.answerAll();
@@ -597,8 +597,8 @@ suite('Next.js server entry: uncaught exceptions on the Node.js runtime', () => 
     const events = start();
     const error = new Error('boom');
     process.emit('uncaughtExceptionMonitor', error, 'uncaughtException');
-    await Cronitor.onRequestError(error, REQUEST, CONTEXT);
-    await Cronitor.flush();
+    await Monitorio.onRequestError(error, REQUEST, CONTEXT);
+    await Monitorio.flush();
     assert.equal(events.length, 1);
     assert.equal(events[0].exception?.values?.[0].mechanism?.type, 'auto.node.onuncaughtexception');
   });
@@ -609,7 +609,7 @@ suite('Next.js server entry: uncaught exceptions on the Node.js runtime', () => 
     assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before + 1);
     start(); // a second init() does not add a second listener
     assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before + 1);
-    await Cronitor.close();
+    await Monitorio.close();
     assert.equal(process.listenerCount('uncaughtExceptionMonitor'), before);
   });
 });
@@ -632,8 +632,8 @@ suite('Next.js server entry: query values (sendDefaultPii)', () => {
   it('sends no query value of the request by default', async () => {
     for (const options of [{}, { sendDefaultPii: false }, { sendDefaultPii: 'true' as unknown as boolean }]) {
       const events = start(options);
-      await Cronitor.onRequestError(new Error('boom'), request, context);
-      await Cronitor.flush();
+      await Monitorio.onRequestError(new Error('boom'), request, context);
+      await Monitorio.flush();
       const [event] = events;
       const query = 'email=[Filtered]&page=[Filtered]&access_token=[Filtered]&flag';
       assert.equal(event.request?.url, `https://shop.example/orders/7?${query}`);
@@ -645,14 +645,14 @@ suite('Next.js server entry: query values (sendDefaultPii)', () => {
       assert.equal(event.request?.headers?.['user-agent'], 'test-agent');
       assert.equal(event.transaction, 'GET /orders/[id]');
       assert.doesNotMatch(JSON.stringify(event), /QVALUE|QSECRET/);
-      await Cronitor.close();
+      await Monitorio.close();
     }
   });
 
   it('keeps query values with sendDefaultPii, except those of sensitive names', async () => {
     const events = start({ sendDefaultPii: true });
-    await Cronitor.onRequestError(new Error('boom'), request, context);
-    await Cronitor.flush();
+    await Monitorio.onRequestError(new Error('boom'), request, context);
+    await Monitorio.flush();
     const [event] = events;
     const query = 'email=QVALUE1%40example.com&page=2&access_token=[Filtered]&flag';
     assert.equal(event.request?.url, `https://shop.example/orders/7?${query}`);
@@ -666,8 +666,8 @@ suite('Next.js server entry: query values (sendDefaultPii)', () => {
 
   it('a transaction name taken from the path carries no query', async () => {
     const events = start();
-    await Cronitor.onRequestError(new Error('boom'), request, { routerKind: 'App Router', routePath: '', routeType: 'render' });
-    await Cronitor.flush();
+    await Monitorio.onRequestError(new Error('boom'), request, { routerKind: 'App Router', routePath: '', routeType: 'render' });
+    await Monitorio.flush();
     assert.equal(events[0].transaction, 'GET /orders/7');
   });
 });
