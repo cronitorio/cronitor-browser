@@ -1,6 +1,6 @@
 {
   "name": "@monitorio/browser",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Monitorio browser SDK: error tracking and real user monitoring, with React, Next.js, and debug ID support",
   "license": "MIT",
   "publishConfig": {

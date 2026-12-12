@@ -1,5 +1,7 @@
 # @monitorio/browser
 
+> Moved from `cronitorio/cronitor-browser` ([`cronitor-browser`](https://www.npmjs.com/package/cronitor-browser) on npm).
+
 Browser SDK for [Monitor.io](https://monitor.io): error tracking and real user monitoring (RUM). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
 
 | You want | Import | Key |

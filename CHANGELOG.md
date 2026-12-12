@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Complete Monitor.io brand rename for types, helpers, RUM script (`window.monitorio`), and docs.
+
 ## 0.3.0 (@monitorio/browser)
 
 ### Added
