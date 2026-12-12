@@ -191,7 +191,7 @@ describe('an event that is still too large after trimming', () => {
       const warnings: string[] = [];
       const transport = new BrowserTransport({
         envelopeUrl: 'http://127.0.0.1:9/e',
-        sdkName: 'cronitor-browser',
+        sdkName: 'monitorio-browser',
         debug,
         customTransport: (req) => {
           sent.push(req);
@@ -209,7 +209,7 @@ describe('an event that is still too large after trimming', () => {
       assert.equal(sent[0].event.request, undefined);
       if (debug) {
         assert.equal(warnings.length, 1);
-        assert.match(warnings[0], /\[cronitor-browser\] Event dropped: \d+ bytes after trimming, the limit is 200000\./);
+        assert.match(warnings[0], /\[monitorio-browser\] Event dropped: \d+ bytes after trimming, the limit is 200000\./);
       } else {
         assert.deepEqual(warnings, []);
       }

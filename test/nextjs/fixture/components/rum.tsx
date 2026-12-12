@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useCronitor } from 'cronitor-browser/nextjs/rum';
+import { useMonitorio } from '@monitorio/browser/nextjs/rum';
 
 // RUM for the pages under /rum (App Router) and /rum-pages (Pages Router). The events go to
 // the local sink. The scenario id stays in the URL of each event, so the runner finds them.
 export function Rum() {
-  useCronitor('c'.repeat(32), {
+  useMonitorio('c'.repeat(32), {
     ingestionHost: process.env.NEXT_PUBLIC_CRONITOR_INGEST_URL,
     includeURLQueryParams: ['case'],
     autoTrackCoreWebVitals: false,

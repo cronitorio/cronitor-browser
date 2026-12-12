@@ -22,7 +22,7 @@ before(async () => {
     format: 'iife',
     sourcemap: 'linked',
     outfile: path.join(assets, 'app.js'),
-    alias: { 'cronitor-browser': path.join(DIST, 'index.mjs') },
+    alias: { '@monitorio/browser': path.join(DIST, 'index.mjs') },
     plugins: [cronitorDebugIds()],
     logLevel: 'warning',
   });

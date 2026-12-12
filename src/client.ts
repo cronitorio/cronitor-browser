@@ -9,7 +9,7 @@ import type {
   Mechanism,
   SeverityLevel,
 } from './types.js';
-import { SDK_NAME, SDK_VERSION } from './version.js';
+import { SDK_NAME, SDK_PACKAGE, SDK_VERSION } from './version.js';
 import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
 import { BrowserTransport } from './transport.js';
 import { MAX_BREADCRUMBS, Scope } from './scope.js';
@@ -305,7 +305,7 @@ export class CronitorClient {
         this.sampleRate = rate;
       } else {
         this.nativeWarn(
-          `[cronitor-browser] sampleRate must be a number between 0 and 1, not ${safeString(rawRate)}. Every event is sent.`,
+          `[monitorio-browser] sampleRate must be a number between 0 and 1, not ${safeString(rawRate)}. Every event is sent.`,
         );
       }
     }
@@ -315,7 +315,7 @@ export class CronitorClient {
     if (!this.credentials) {
       this.enabled = false;
       this.nativeWarn(
-        '[cronitor-browser] Missing or invalid ingestKey/dsn; SDK disabled as a no-op.',
+        '[monitorio-browser] Missing or invalid ingestKey/dsn; SDK disabled as a no-op.',
       );
       return;
     }
@@ -474,7 +474,7 @@ export class CronitorClient {
       if (eventId) markCaptured(error, eventId);
       return eventId;
     } catch (err) {
-      if (this.options.debug) this.nativeWarn('[cronitor-browser] captureException failed:', err);
+      if (this.options.debug) this.nativeWarn('[monitorio-browser] captureException failed:', err);
       return null;
     } finally {
       this.isCapturing = false;
@@ -504,7 +504,7 @@ export class CronitorClient {
       event.message = truncate(safeString(message), MAX_VALUE_LEN);
       return this._processAndSend(event, { ...hint, captureContext });
     } catch (err) {
-      if (this.options.debug) this.nativeWarn('[cronitor-browser] captureMessage failed:', err);
+      if (this.options.debug) this.nativeWarn('[monitorio-browser] captureMessage failed:', err);
       return null;
     } finally {
       this.isCapturing = false;
@@ -550,7 +550,7 @@ export class CronitorClient {
         name: SDK_NAME,
         version: SDK_VERSION,
         integrations: this.integrations.slice(),
-        packages: [{ name: `npm:${SDK_NAME}`, version: SDK_VERSION }],
+        packages: [{ name: `npm:${SDK_PACKAGE}`, version: SDK_VERSION }],
       },
     };
 
@@ -578,18 +578,18 @@ export class CronitorClient {
     const sampleRate = this.sampleRate;
     if (sampleRate < 1) {
       if (sampleRate <= 0 || Math.random() >= sampleRate) {
-        if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by sampleRate.');
+        if (this.options.debug) this.nativeWarn('[monitorio-browser] Event dropped by sampleRate.');
         return null;
       }
     }
 
     if (shouldFilterEvent(event, this.options)) {
-      if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by filters.');
+      if (this.options.debug) this.nativeWarn('[monitorio-browser] Event dropped by filters.');
       return null;
     }
 
     if (this.options.dedupe !== false && isDuplicateEvent(event, this.lastEvent)) {
-      if (this.options.debug) this.nativeWarn('[cronitor-browser] Duplicate event dropped.');
+      if (this.options.debug) this.nativeWarn('[monitorio-browser] Duplicate event dropped.');
       return null;
     }
 
@@ -600,7 +600,7 @@ export class CronitorClient {
         const given = event;
         modified = this._callHook(() => beforeSend(given, hint));
       } catch (err) {
-        if (this.options.debug) this.nativeWarn('[cronitor-browser] beforeSend threw:', err);
+        if (this.options.debug) this.nativeWarn('[monitorio-browser] beforeSend threw:', err);
         return null;
       }
 
@@ -614,7 +614,7 @@ export class CronitorClient {
             return sendPromise || undefined;
           })
           .catch((err) => {
-            if (this.options.debug) this.nativeWarn('[cronitor-browser] async beforeSend failed:', err);
+            if (this.options.debug) this.nativeWarn('[monitorio-browser] async beforeSend failed:', err);
           })
           .finally(() => {
             this.pendingTasks.delete(pending);
@@ -624,7 +624,7 @@ export class CronitorClient {
       }
 
       if (!modified) {
-        if (this.options.debug) this.nativeWarn('[cronitor-browser] Event dropped by beforeSend.');
+        if (this.options.debug) this.nativeWarn('[monitorio-browser] Event dropped by beforeSend.');
         return null;
       }
       event = modified as CronitorEvent;

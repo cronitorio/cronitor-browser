@@ -2,7 +2,7 @@
 
 // `app/error.js` as the README describes it.
 import { useEffect } from 'react';
-import { captureException } from 'cronitor-browser/nextjs';
+import { captureException } from '@monitorio/browser/nextjs';
 
 export default function Error({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {

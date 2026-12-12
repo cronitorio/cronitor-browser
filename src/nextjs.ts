@@ -125,9 +125,9 @@ function warnIfOnServer(method: string): void {
   if (g[WARNED_SERVER_USE]) return;
   g[WARNED_SERVER_USE] = true;
   console.warn(
-    `[cronitor-browser/nextjs] ${method}() was called on the server and sent nothing: this entry reports ` +
+    `[monitorio-browser/nextjs] ${method}() was called on the server and sent nothing: this entry reports ` +
       'from the browser only. In server code (route handlers, Server Components, Server Actions, middleware, ' +
-      "instrumentation.js) import from 'cronitor-browser/nextjs/server'.",
+      "instrumentation.js) import from '@monitorio/browser/nextjs/server'.",
   );
 }
 
@@ -147,7 +147,7 @@ export function captureMessage(
 
 /**
  * Next.js instrumentation-client.js hook:
- *   export { onRouterTransitionStart } from 'cronitor-browser/nextjs';
+ *   export { onRouterTransitionStart } from '@monitorio/browser/nextjs';
  */
 export function onRouterTransitionStart(href: string, navigationType?: string): void {
   const client = _getActiveClient();

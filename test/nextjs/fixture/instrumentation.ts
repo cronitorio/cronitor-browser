@@ -2,7 +2,7 @@
 // addition is `ingestUrl`, which points the SDK at the local sink of the test
 // runner.
 import type { Instrumentation } from 'next';
-import * as Cronitor from 'cronitor-browser/nextjs/server';
+import * as Cronitor from '@monitorio/browser/nextjs/server';
 
 export function register() {
   Cronitor.init({

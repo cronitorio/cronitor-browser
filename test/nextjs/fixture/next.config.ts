@@ -1,11 +1,11 @@
 import type { NextConfig } from 'next';
-import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+import { withMonitorioConfig } from '@monitorio/browser/nextjs/config';
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
 };
 
-const config: NextConfig = withCronitorConfig(nextConfig, {
+const config: NextConfig = withMonitorioConfig(nextConfig, {
   appKey: 'app_0123456789abcdef',
   apiKey: '0'.repeat(32),
   apiUrl: process.env.CRONITOR_INGEST_URL,

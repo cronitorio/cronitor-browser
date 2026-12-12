@@ -391,7 +391,7 @@ function injectOneFile(
  */
 export function injectDebugIds(options: InjectDebugIdsOptions): InjectResult[] {
   const candidates: string[] = [];
-  const warn = (text: string) => console.warn(`[cronitor-browser] injectDebugIds: ${text}`);
+  const warn = (text: string) => console.warn(`[monitorio-browser] injectDebugIds: ${text}`);
 
   let realRoot: string | null = null;
   if (options.rootDir) {

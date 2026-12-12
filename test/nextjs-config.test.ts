@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { decodeVlq, encodeVlq, flattenSourceMap } from '../src/sourcemap-flatten';
-import { withCronitorConfig, type NextConfigObjectLike } from '../src/nextjs-config';
+import { withMonitorioConfig, withCronitorConfig, type NextConfigObjectLike } from '../src/nextjs-config';
 
 const APP_KEY = 'app_0123456789abcdef';
 const API_KEY = 'secret_test_api_key_9876543210';
@@ -555,17 +555,19 @@ describe('withCronitorConfig', () => {
     fs.writeFileSync(mapPath, JSON.stringify({ version: 3, sources: ['src/app.ts'], names: [], mappings: 'AAAA' }));
 
     const prevKey = process.env.CRONITOR_API_KEY;
+    const prevMonitorioKey = process.env.MONITORIO_API_KEY;
     delete process.env.CRONITOR_API_KEY;
+    delete process.env.MONITORIO_API_KEY;
     const warnings: string[] = [];
     const origWarn = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
     try {
-      const wrapped = withCronitorConfig({}, {});
+      const wrapped = withMonitorioConfig({}, {});
       await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
       await wrapped.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
 
       assert.equal(warnings.length, 1, 'logs missing key warning once');
-      assert.match(warnings[0], /\[cronitor-browser\].*missing apiKey or appKey/i);
+      assert.match(warnings[0], /\[monitorio-browser\].*missing apiKey or appKey/i);
       const jsAfter = fs.readFileSync(jsPath, 'utf8');
       assert.match(jsAfter, /\/\/# debugId=[0-9a-f-]{36}/);
       assert.doesNotMatch(jsAfter, /sourceMappingURL=/);
@@ -573,6 +575,7 @@ describe('withCronitorConfig', () => {
     } finally {
       console.warn = origWarn;
       if (prevKey !== undefined) process.env.CRONITOR_API_KEY = prevKey;
+      if (prevMonitorioKey !== undefined) process.env.MONITORIO_API_KEY = prevMonitorioKey;
       process.chdir(origCwd);
       fs.rmSync(appDir, { recursive: true, force: true });
     }
@@ -673,7 +676,7 @@ describe('withCronitorConfig', () => {
       assert.ok(diskJs.includes(`//# debugId=${uploadedMap.debugId}`));
       assert.doesNotMatch(diskJs, /sourceMappingURL=/);
 
-      assert.ok(logs.some((l) => l.includes('[cronitor-browser] uploaded 1 source map (1 request)')));
+      assert.ok(logs.some((l) => l.includes('[monitorio-browser] uploaded 1 source map (1 request)')));
       for (const line of logs) {
         assert.equal(line.includes(API_KEY), false, 'API key must never appear in console output');
         assert.equal(line.includes(Buffer.from(`${API_KEY}:`).toString('base64')), false);
@@ -1367,10 +1370,10 @@ describe('withCronitorConfig', () => {
     try {
       const monoDir = path.join(tmp, 'mono');
       const hoistedNextDir = path.join(monoDir, 'node_modules', 'next');
-      const hoistedModDir = path.join(monoDir, 'node_modules', 'cronitor-browser', 'dist');
+      const hoistedModDir = path.join(monoDir, 'node_modules', '@monitorio', 'browser', 'dist');
       const projectDir = path.join(monoDir, 'apps', 'web');
       const projectNextDir = path.join(projectDir, 'node_modules', 'next');
-      const localModDir = path.join(projectDir, 'node_modules', 'cronitor-browser', 'dist');
+      const localModDir = path.join(projectDir, 'node_modules', '@monitorio', 'browser', 'dist');
       const emptyDir = path.join(tmp, 'empty');
 
       fs.mkdirSync(hoistedNextDir, { recursive: true });
@@ -1706,6 +1709,87 @@ describe('withCronitorConfig', () => {
       process.chdir(origCwd);
       fs.rmSync(emptyDir, { recursive: true, force: true });
       fs.rmSync(nextApp, { recursive: true, force: true });
+    }
+  });
+
+  it('exports withCronitorConfig as an alias for withMonitorioConfig and resolves MONITORIO_API_KEY with CRONITOR_API_KEY fallback', async () => {
+    assert.equal(withCronitorConfig, withMonitorioConfig);
+
+    const origCwd = process.cwd();
+    const appDir = createFakeNextApp('16.5.1');
+    process.chdir(appDir);
+
+    const authHeaders: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => {
+      authHeaders.push(req.headers.authorization);
+      req.resume();
+      req.on('end', () => {
+        res.statusCode = 200;
+        res.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const apiUrl = `http://127.0.0.1:${port}`;
+
+    const prevMonitorio = process.env.MONITORIO_API_KEY;
+    const prevCronitor = process.env.CRONITOR_API_KEY;
+    const origLog = console.log;
+    console.log = () => {};
+
+    const writeSampleBundle = () => {
+      const staticDir = path.join(appDir, '.next', 'static', 'chunks');
+      fs.rmSync(staticDir, { recursive: true, force: true });
+      fs.mkdirSync(staticDir, { recursive: true });
+      fs.writeFileSync(path.join(staticDir, 'env.js'), 'console.log("env");\n//# sourceMappingURL=env.js.map\n');
+      fs.writeFileSync(
+        path.join(staticDir, 'env.js.map'),
+        JSON.stringify({ version: 3, sources: ['src/env.ts'], names: [], mappings: 'AAAA' }),
+      );
+    };
+
+    try {
+      // 1. MONITORIO_API_KEY alone
+      process.env.MONITORIO_API_KEY = 'monitorio_only_key';
+      delete process.env.CRONITOR_API_KEY;
+      writeSampleBundle();
+      const cfg1 = withMonitorioConfig({}, { appKey: APP_KEY, apiUrl, silent: true });
+      await cfg1.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      // 2. CRONITOR_API_KEY fallback when MONITORIO_API_KEY is unset
+      delete process.env.MONITORIO_API_KEY;
+      process.env.CRONITOR_API_KEY = 'cronitor_fallback_key';
+      writeSampleBundle();
+      const cfg2 = withMonitorioConfig({}, { appKey: APP_KEY, apiUrl, silent: true });
+      await cfg2.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      // 3. MONITORIO_API_KEY takes precedence over CRONITOR_API_KEY
+      process.env.MONITORIO_API_KEY = 'monitorio_preferred_key';
+      process.env.CRONITOR_API_KEY = 'cronitor_ignored_key';
+      writeSampleBundle();
+      const cfg3 = withMonitorioConfig({}, { appKey: APP_KEY, apiUrl, silent: true });
+      await cfg3.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      // 4. Explicit options.apiKey takes precedence over both
+      writeSampleBundle();
+      const cfg4 = withMonitorioConfig({}, { appKey: APP_KEY, apiKey: 'explicit_option_key', apiUrl, silent: true });
+      await cfg4.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
+
+      assert.deepEqual(authHeaders, [
+        `Basic ${Buffer.from('monitorio_only_key:').toString('base64')}`,
+        `Basic ${Buffer.from('cronitor_fallback_key:').toString('base64')}`,
+        `Basic ${Buffer.from('monitorio_preferred_key:').toString('base64')}`,
+        `Basic ${Buffer.from('explicit_option_key:').toString('base64')}`,
+      ]);
+    } finally {
+      console.log = origLog;
+      if (prevMonitorio === undefined) delete process.env.MONITORIO_API_KEY;
+      else process.env.MONITORIO_API_KEY = prevMonitorio;
+      if (prevCronitor === undefined) delete process.env.CRONITOR_API_KEY;
+      else process.env.CRONITOR_API_KEY = prevCronitor;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      process.chdir(origCwd);
+      fs.rmSync(appDir, { recursive: true, force: true });
     }
   });
 });

@@ -29,7 +29,7 @@ describe('protocol and envelope serialization', () => {
     assert.equal(a.endpointUrl, 'https://ingest.example.com/prefix/e');
     assert.match(
       a.envelopeUrl,
-      /^https:\/\/ingest\.example\.com\/prefix\/e\?sentry_key=0123456789abcdef0123456789abcdef&sentry_version=7&sentry_client=cronitor-browser%2F/,
+      /^https:\/\/ingest\.example\.com\/prefix\/e\?sentry_key=0123456789abcdef0123456789abcdef&sentry_version=7&sentry_client=monitorio-browser%2F/,
     );
 
     const b = resolveCredentials({
@@ -54,7 +54,7 @@ describe('protocol and envelope serialization', () => {
 
     assert.equal(envHeader.event_id, event.event_id);
     assert.equal(envHeader.sent_at, '2026-01-01T00:00:00.000Z');
-    assert.equal(envHeader.sdk.name, 'cronitor-browser');
+    assert.equal(envHeader.sdk.name, 'monitorio-browser');
     assert.equal(itemHeader.type, 'event');
     assert.equal(itemHeader.length, Buffer.byteLength(payload, 'utf8'));
     assert.ok(itemHeader.length > payload.length, 'multi-byte UTF-8 length exceeds JS string length');
@@ -68,7 +68,7 @@ describe('protocol and envelope serialization', () => {
     const sent: TransportRequest[] = [];
     const transport = new BrowserTransport({
       envelopeUrl: 'http://127.0.0.1/e?sentry_key=k',
-      sdkName: 'cronitor-browser',
+      sdkName: 'monitorio-browser',
       customTransport: (req) => {
         sent.push(req);
         return { status: 429, headers: { 'Retry-After': '30' } };
@@ -100,7 +100,7 @@ describe('protocol and envelope serialization', () => {
     });
     const transport = new BrowserTransport({
       envelopeUrl: 'http://127.0.0.1/e?sentry_key=0123456789abcdef0123456789abcdef',
-      sdkName: 'cronitor-browser',
+      sdkName: 'monitorio-browser',
       customTransport: async () => {
         await gate;
         return { status: 200 };

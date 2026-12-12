@@ -278,7 +278,7 @@ test('large events sent one after the other all arrive', async (t) => {
 
   assert.deepEqual(events.map(textOf), ['in a row 0', 'in a row 1', 'in a row 2', 'in a row 3']);
   assert.ok(ctx.sink.envelopes[0].raw.length > 48_000 && ctx.sink.envelopes[0].raw.length < KEEPALIVE_BYTES);
-  assert.deepEqual(ctx.consoleMessages.filter((m) => /cronitor-browser/.test(m.text)), []);
+  assert.deepEqual(ctx.consoleMessages.filter((m) => /monitorio-browser/.test(m.text)), []);
 });
 
 test('many events captured in one tick all arrive, also when they exceed the keepalive quota', async (t) => {
@@ -412,8 +412,8 @@ test('debug: true logs delivery problems without turning them into breadcrumbs',
 
   const warnings = ctx.consoleMessages.filter((m) => m.type === 'warning').map((m) => m.text);
   assert.deepEqual(warnings, [
-    '[cronitor-browser] Ingest returned HTTP 500.',
-    '[cronitor-browser] Ingest returned HTTP 500.',
+    '[monitorio-browser] Ingest returned HTTP 500.',
+    '[monitorio-browser] Ingest returned HTTP 500.',
   ]);
   assert.equal('breadcrumbs' in byText(ctx.sink.events).second, false);
 });

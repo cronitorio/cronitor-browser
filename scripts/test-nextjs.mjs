@@ -203,7 +203,7 @@ async function prepareApp({ row, workDir, appDir, npmEnv, reuse }) {
   for (const entry of fs.readdirSync(appDir)) {
     if (!keep.includes(entry)) fs.rmSync(path.join(appDir, entry), { recursive: true, force: true });
   }
-  fs.rmSync(path.join(appDir, 'node_modules', 'cronitor-browser'), { recursive: true, force: true });
+  fs.rmSync(path.join(appDir, 'node_modules', '@monitorio', 'browser'), { recursive: true, force: true });
   fs.cpSync(path.join(nextjsDir, 'fixture'), appDir, { recursive: true });
   for (const overlay of row.overlays) {
     const overlayDir = path.join(nextjsDir, 'overlays', overlay);
@@ -223,7 +223,7 @@ async function prepareApp({ row, workDir, appDir, npmEnv, reuse }) {
   const pkgPath = path.join(appDir, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   pkg.dependencies = {
-    'cronitor-browser': `file:${packed}`,
+    '@monitorio/browser': `file:${packed}`,
     next: `^${row.next}`,
     react: `^${row.react}`,
     'react-dom': `^${row.react}`,
@@ -294,15 +294,15 @@ async function main() {
     const appRequire = createRequire(path.join(appDir, 'package.json'));
     // Read from disk: not every package exports its package.json.
     const versionOf = (name) =>
-      JSON.parse(fs.readFileSync(path.join(appDir, 'node_modules', name, 'package.json'), 'utf8')).version;
+      JSON.parse(fs.readFileSync(path.join(appDir, 'node_modules', ...name.split('/'), 'package.json'), 'utf8')).version;
     const installed = {
       next: versionOf('next'),
       react: versionOf('react'),
       playwright: versionOf('playwright'),
-      sdk: versionOf('cronitor-browser'),
+      sdk: versionOf('@monitorio/browser'),
     };
     log(
-      `testing cronitor-browser ${installed.sdk} with next ${installed.next}, react ${installed.react}, ` +
+      `testing @monitorio/browser ${installed.sdk} with next ${installed.next}, react ${installed.react}, ` +
         `playwright ${installed.playwright}, node ${process.version}`,
     );
 

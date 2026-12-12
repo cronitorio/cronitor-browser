@@ -1,18 +1,18 @@
-# cronitor-browser
+# @monitorio/browser
 
-Browser SDK for [Cronitor](https://cronitor.io): error tracking and real user monitoring (RUM). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
+Browser SDK for [Monitorio](https://monitor.io) (formerly Cronitor): error tracking and real user monitoring (RUM). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
 
 | You want | Import | Key |
 |---|---|---|
-| Error tracking | `cronitor-browser` (or `/react`, `/nextjs`) | Error App ingest key |
-| Pageviews, Web Vitals, custom events | `cronitor-browser/rum`, or the script tag | Site client key |
+| Error tracking | `@monitorio/browser` (or `/react`, `/nextjs`) | Error App ingest key |
+| Pageviews, Web Vitals, custom events | `@monitorio/browser/rum`, or the script tag | Site client key |
 
 The two parts are separate bundles. A site that only uses RUM does not download the error code.
 
 ## Install
 
 ```bash
-npm install cronitor-browser
+npm install @monitorio/browser
 ```
 
 ## Quick start
@@ -20,7 +20,7 @@ npm install cronitor-browser
 ### Plain browser
 
 ```js
-import * as Cronitor from 'cronitor-browser';
+import * as Cronitor from '@monitorio/browser';
 
 Cronitor.init({
   ingestKey: '0123456789abcdef0123456789abcdef', // 32-char hex Error App ingest key
@@ -55,7 +55,7 @@ Cronitor.init({
 
 ```jsx
 import { createRoot } from 'react-dom/client';
-import * as Cronitor from 'cronitor-browser/react';
+import * as Cronitor from '@monitorio/browser/react';
 
 Cronitor.init({
   ingestKey: '0123456789abcdef0123456789abcdef',
@@ -86,7 +86,7 @@ The setup below is for Next.js 15.3 and later. What differs on older versions is
 `instrumentation-client.js`:
 
 ```js
-import * as Cronitor from 'cronitor-browser/nextjs';
+import * as Cronitor from '@monitorio/browser/nextjs';
 
 Cronitor.init({
   ingestKey: process.env.NEXT_PUBLIC_CRONITOR_INGEST_KEY,
@@ -97,10 +97,10 @@ Cronitor.init({
 export const onRouterTransitionStart = Cronitor.onRouterTransitionStart;
 ```
 
-`instrumentation.js` (for both the `nodejs` and the `edge` runtime: `cronitor-browser/nextjs/server` sends with `fetch` and imports no Node.js module):
+`instrumentation.js` (for both the `nodejs` and the `edge` runtime: `@monitorio/browser/nextjs/server` sends with `fetch` and imports no Node.js module):
 
 ```js
-import * as Cronitor from 'cronitor-browser/nextjs/server';
+import * as Cronitor from '@monitorio/browser/nextjs/server';
 
 export function register() {
   Cronitor.init({
@@ -120,7 +120,7 @@ In TypeScript the hook has the type Next.js documents: `export const onRequestEr
 ```jsx
 'use client';
 import { useEffect } from 'react';
-import { captureException } from 'cronitor-browser/nextjs';
+import { captureException } from '@monitorio/browser/nextjs';
 
 export default function Error({ error }) {
   useEffect(() => {
@@ -130,7 +130,7 @@ export default function Error({ error }) {
 }
 ```
 
-When a Server Component or a Server Action throws, the server reports the error through `onRequestError`, and Next.js hands the browser a copy of it: an error with a `digest` and, in a production build, a placeholder message and no stack. `cronitor-browser/nextjs` does not send that copy, whether it comes from `app/error.js`, from an `ErrorBoundary` or from an unhandled rejection, so one error is one event. On Next.js 14, which has no `onRequestError`, the copy is the only report of the error and is sent.
+When a Server Component or a Server Action throws, the server reports the error through `onRequestError`, and Next.js hands the browser a copy of it: an error with a `digest` and, in a production build, a placeholder message and no stack. `@monitorio/browser/nextjs` does not send that copy, whether it comes from `app/error.js`, from an `ErrorBoundary` or from an unhandled rejection, so one error is one event. On Next.js 14, which has no `onRequestError`, the copy is the only report of the error and is sent.
 
 #### Supported Next.js versions
 
@@ -152,7 +152,7 @@ Tested with real applications (`next build` and `next start`) on Next.js 14.2, 1
 
   ```jsx
   'use client';
-  import * as Cronitor from 'cronitor-browser/nextjs';
+  import * as Cronitor from '@monitorio/browser/nextjs';
 
   if (typeof window !== 'undefined') {
     Cronitor.init({ ingestKey: process.env.NEXT_PUBLIC_CRONITOR_INGEST_KEY });
@@ -171,18 +171,18 @@ Tested with real applications (`next build` and `next start`) on Next.js 14.2, 1
 
 #### Which entry to import
 
-- `cronitor-browser/nextjs` reports from the browser: client components, `app/error.js`, `instrumentation-client.js`.
-- `cronitor-browser/nextjs/server` reports from the server: route handlers, Server Components, Server Actions, middleware, `instrumentation.js`.
-- `cronitor-browser/nextjs/config` wraps `next.config.mjs` / `next.config.ts` (Node.js only) to inject debug IDs and upload client source maps during `next build`.
+- `@monitorio/browser/nextjs` reports from the browser: client components, `app/error.js`, `instrumentation-client.js`.
+- `@monitorio/browser/nextjs/server` reports from the server: route handlers, Server Components, Server Actions, middleware, `instrumentation.js`.
+- `@monitorio/browser/nextjs/config` wraps `next.config.mjs` / `next.config.ts` (Node.js only) to inject debug IDs and upload client source maps during `next build`.
 
-In server code, `captureException` and `captureMessage` from `cronitor-browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. With the webpack build of Next.js 14 and 15, an Edge route handler that imports `cronitor-browser/nextjs` does not build at all (`'Component' is not exported from 'react'`). `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
+In server code, `captureException` and `captureMessage` from `@monitorio/browser/nextjs` send nothing and return `null`. The SDK logs one warning that names the right import. With the webpack build of Next.js 14 and 15, an Edge route handler that imports `@monitorio/browser/nextjs` does not build at all (`'Component' is not exported from 'react'`). `ErrorBoundary` is a client component: use it from files that start with `'use client'`.
 
 #### User, tags and breadcrumbs on the server
 
-`setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras` and `addBreadcrumb` from `cronitor-browser/nextjs/server` apply to the request that calls them. The data is on the events of that request (your own `captureException` and `captureMessage` calls, and the `onRequestError` event) and on no other request's events:
+`setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras` and `addBreadcrumb` from `@monitorio/browser/nextjs/server` apply to the request that calls them. The data is on the events of that request (your own `captureException` and `captureMessage` calls, and the `onRequestError` event) and on no other request's events:
 
 ```js
-import * as Cronitor from 'cronitor-browser/nextjs/server';
+import * as Cronitor from '@monitorio/browser/nextjs/server';
 
 export async function GET() {
   const session = await getSession();
@@ -229,23 +229,23 @@ Next.js passes `onRequestError` what a request handler or a render throws. On th
 
 Unhandled promise rejections are not reported. Next.js logs them and goes on (many come from data that was requested early and then not needed), and Node.js has no way to observe them without taking part in whether the process exits. Report the ones that matter yourself: `promise.catch((error) => Cronitor.captureException(error))`. On the Edge runtime nothing outside `onRequestError` and your own capture calls is reported.
 
-### Source maps in Next.js (`withCronitorConfig`)
+### Source maps in Next.js (`withMonitorioConfig`)
 
-`withCronitorConfig(nextConfig, options)` wraps your Next.js configuration so that `next build` injects TC39 debug IDs into client bundles under `<distDir>/static` and uploads the source maps to Cronitor. During `next dev` it does nothing beyond returning your configuration.
+`withMonitorioConfig(nextConfig, options)` wraps your Next.js configuration so that `next build` injects TC39 debug IDs into client bundles under `<distDir>/static` and uploads the source maps to Cronitor. During `next dev` it does nothing beyond returning your configuration.
 
 `next.config.mjs`:
 
 ```js
-import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+import { withMonitorioConfig } from '@monitorio/browser/nextjs/config';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // your Next.js options
 };
 
-export default withCronitorConfig(nextConfig, {
+export default withMonitorioConfig(nextConfig, {
   appKey: 'app_0123456789abcdef', // Error App key (app_...)
-  // apiKey defaults to process.env.CRONITOR_API_KEY (needs errors:write scope)
+  // apiKey defaults to process.env.MONITORIO_API_KEY (falls back to CRONITOR_API_KEY; needs errors:write scope)
   release: process.env.NEXT_PUBLIC_RELEASE,
 });
 ```
@@ -254,31 +254,31 @@ export default withCronitorConfig(nextConfig, {
 
 ```ts
 import type { NextConfig } from 'next';
-import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
+import { withMonitorioConfig } from '@monitorio/browser/nextjs/config';
 
 const nextConfig: NextConfig = {
   // your Next.js options
 };
 
-export default withCronitorConfig(nextConfig, {
+export default withMonitorioConfig(nextConfig, {
   appKey: 'app_0123456789abcdef',
   release: process.env.NEXT_PUBLIC_RELEASE,
 });
 ```
 
-`nextConfig` may be a plain object, a function `(phase, { defaultConfig }) => config`, or an async function; `withCronitorConfig` preserves the same contract and never mutates your config object.
+`nextConfig` may be a plain object, a function `(phase, { defaultConfig }) => config`, or an async function; `withMonitorioConfig` preserves the same contract and never mutates your config object.
 
-#### `withCronitorConfig` options
+#### `withMonitorioConfig` options
 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `appKey` | `string` | — | Cronitor Error App key (`app_<16 hex chars>`). Required to upload source maps; has no environment variable default. |
-| `apiKey` | `string` | `process.env.CRONITOR_API_KEY` | Cronitor API key with the `errors:write` scope, sent as HTTP Basic auth. Never printed in logs or errors. |
+| `apiKey` | `string` | `process.env.MONITORIO_API_KEY` (fallback `CRONITOR_API_KEY`) | Monitorio API key with the `errors:write` scope, sent as HTTP Basic auth. Never printed in logs or errors. |
 | `apiUrl` | `string` | `'https://cronitor.io'` | Cronitor API base URL (uploads post to `${apiUrl}/api/error-apps/${appKey}/sourcemaps`). |
 | `release` | `string` | — | Release identifier attached to uploaded source maps (at most 255 characters). Match the `release` passed to `Cronitor.init()`. |
 | `urlPrefix` | `string` | `'~/_next/static'` (or `'~/<basePath>/_next/static'`) | Prefix prepended to paths relative to `<distDir>/static` in uploaded artifact names. `~` matches any host (including CDNs / `assetPrefix`). |
 | `uploadSourceMaps` | `boolean` | `true` | Upload source maps after injecting debug IDs. Set `false` to only inject debug IDs. |
-| `deleteSourceMapsAfterUpload` | `boolean` | `true` when `withCronitorConfig` enabled `productionBrowserSourceMaps`, else `false` | Delete `.map` files from `<distDir>/static` and strip `//# sourceMappingURL=` comments from client JS files (keeping `//# debugId=`) so source maps are not served publicly. |
+| `deleteSourceMapsAfterUpload` | `boolean` | `true` when `withMonitorioConfig` enabled `productionBrowserSourceMaps`, else `false` | Delete `.map` files from `<distDir>/static` and strip `//# sourceMappingURL=` comments from client JS files (keeping `//# debugId=`) so source maps are not served publicly. |
 | `dryRun` | `boolean` | `false` | Inject debug IDs and log what would be uploaded without making network requests. |
 | `silent` | `boolean` | `false` | Suppress informational logs (warnings are still printed, except the missing-key warning). |
 | `failOnError` | `boolean` | `false` | Throw on upload or configuration errors so `next build` fails. When `false`, upload failures log a warning and the build continues. |
@@ -289,7 +289,7 @@ export default withCronitorConfig(nextConfig, {
 
 - **Next.js 15.4+ and Next.js 16 (Turbopack and webpack):** hooks into `compiler.runAfterProductionCompile`, awaiting any existing `runAfterProductionCompile` callback first. Works with both Turbopack (Next.js 16 default) and webpack without touching `webpack` config. Indexed source maps (`sections`) emitted by Turbopack are flattened into regular Source Map v3 in memory before upload.
 - **Next.js 14 and Next.js 15.0–15.3 (webpack):** wraps `webpack(config, ctx)` (calling your `webpack` function first) and appends a plugin on the production client compilation (`!ctx.dev && !ctx.isServer`) tapping `afterEmit`.
-- **Source map generation and deletion:** if you have not set `productionBrowserSourceMaps`, `withCronitorConfig` sets `productionBrowserSourceMaps: true` for the build and deletes the generated `.map` files (and strips `//# sourceMappingURL=`) from `<distDir>/static` afterwards — even when upload is skipped, disabled, or fails — unless you pass `deleteSourceMapsAfterUpload: false`. If you explicitly set `productionBrowserSourceMaps: true`, `.map` files are kept unless you pass `deleteSourceMapsAfterUpload: true`. If you explicitly set `productionBrowserSourceMaps: false`, `withCronitorConfig` logs one warning and skips upload.
+- **Source map generation and deletion:** if you have not set `productionBrowserSourceMaps`, `withMonitorioConfig` sets `productionBrowserSourceMaps: true` for the build and deletes the generated `.map` files (and strips `//# sourceMappingURL=`) from `<distDir>/static` afterwards — even when upload is skipped, disabled, or fails — unless you pass `deleteSourceMapsAfterUpload: false`. If you explicitly set `productionBrowserSourceMaps: true`, `.map` files are kept unless you pass `deleteSourceMapsAfterUpload: true`. If you explicitly set `productionBrowserSourceMaps: false`, `withMonitorioConfig` logs one warning and skips upload.
 - **Missing credentials:** if `apiKey` or `appKey` is missing, debug IDs are still injected, one warning is logged (unless `silent: true`), and the build succeeds (unless `failOnError: true`).
 
 ## Options
@@ -309,14 +309,14 @@ export default withCronitorConfig(nextConfig, {
 | `denyUrls` | `Array<string \| RegExp>` | `[]` | Drop events whose top stack frame URL matches any pattern. |
 | `allowUrls` | `Array<string \| RegExp>` | `[]` | When non-empty, only send events whose top stack frame URL matches. |
 | `maxBreadcrumbs` | `number` | `100` | Maximum breadcrumbs kept in the ring buffer (capped at `100`). |
-| `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. In `cronitor-browser/nextjs/server` only an error object that was already reported is a duplicate (see the Next.js section). |
+| `dedupe` | `boolean` | `true` | Drop consecutive duplicate events with the same type, value, and stack frames. In `@monitorio/browser/nextjs/server` only an error object that was already reported is a duplicate (see the Next.js section). |
 | `enabled` | `boolean` | `true` | Disable the SDK completely when `false`. |
 | `debug` | `boolean` | `false` | Log internal SDK diagnostics to the console. |
 | `captureConsoleErrors` | `boolean` | `false` | Also capture `console.error(...)` calls as events (breadcrumbs are always recorded). |
 | `httpClientErrors` | `boolean` | `false` | Capture 5xx `fetch`/`XMLHttpRequest` responses as events. |
-| `sendDefaultPii` | `boolean` | `false` | Send query-string values in URLs (see [Privacy](#privacy)). In this version it controls query values only. Only `true` turns it on. Browser entries and `cronitor-browser/nextjs/server`. |
+| `sendDefaultPii` | `boolean` | `false` | Send query-string values in URLs (see [Privacy](#privacy)). In this version it controls query values only. Only `true` turns it on. Browser entries and `@monitorio/browser/nextjs/server`. |
 | `transport` | `(req) => Response \| Promise<...>` | — | Custom transport function for tests or custom runtimes. |
-| `captureUncaughtExceptions` | `boolean` | `true` | `cronitor-browser/nextjs/server` on the Node.js runtime only: report exceptions that nothing caught (see the Next.js section). |
+| `captureUncaughtExceptions` | `boolean` | `true` | `@monitorio/browser/nextjs/server` on the Node.js runtime only: report exceptions that nothing caught (see the Next.js section). |
 
 ### Privacy
 
@@ -327,7 +327,7 @@ https://shop.example/search?email=ada%40example.com&page=2&flag#results
 https://shop.example/search?email=[Filtered]&page=[Filtered]&flag#results
 ```
 
-This applies to the page URL (`request.url`) and the `Referer` header of browser events, navigation breadcrumbs (also the one from `onRouterTransitionStart`), `fetch` and XHR breadcrumbs, the request URL of `httpClientErrors` events, and in `cronitor-browser/nextjs/server` to the request URL, `query_string`, `contexts.nextjs.request_path`, the `Referer` and other URL-valued request headers. The `next-router-state-tree` header, which holds the search params of the page, is sent as `[Filtered]`. The same rule applies to a query or `name=value` pairs inside the `#fragment` (hash routing, the answer of an OAuth sign-in such as `#access_token=...`); a fragment without them and the path are sent as they are. URLs in stack frames (script files) are not changed, and neither is what you pass yourself (`addBreadcrumb`, the `request` of a capture hint, tags, extra).
+This applies to the page URL (`request.url`) and the `Referer` header of browser events, navigation breadcrumbs (also the one from `onRouterTransitionStart`), `fetch` and XHR breadcrumbs, the request URL of `httpClientErrors` events, and in `@monitorio/browser/nextjs/server` to the request URL, `query_string`, `contexts.nextjs.request_path`, the `Referer` and other URL-valued request headers. The `next-router-state-tree` header, which holds the search params of the page, is sent as `[Filtered]`. The same rule applies to a query or `name=value` pairs inside the `#fragment` (hash routing, the answer of an OAuth sign-in such as `#access_token=...`); a fragment without them and the path are sent as they are. URLs in stack frames (script files) are not changed, and neither is what you pass yourself (`addBreadcrumb`, the `request` of a capture hint, tags, extra).
 
 `sendDefaultPii: true` sends the query values, except those of parameters whose name looks sensitive (`token`, `password`, `secret`, `session`, `auth`, `key`, `sid`, `csrf` and similar), which stay `[Filtered]`. In this version the option changes nothing else.
 
@@ -367,13 +367,13 @@ This is tested in Chromium only.
 
 ## Debug IDs
 
-`cronitor-browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is inserted before the file's code (after any hashbang, preserving `"use strict"` directive prologues), with `//# debugId=` appended at the end and source map line numbers (including sectioned/index maps) shifted by one line at the insertion point.
+`@monitorio/browser/debug-ids` injects deterministic TC39 debug IDs into built `.js` bundles and their sibling `.map` files so Cronitor can match stack frames to uploaded source maps. The registration snippet is inserted before the file's code (after any hashbang, preserving `"use strict"` directive prologues), with `//# debugId=` appended at the end and source map line numbers (including sectioned/index maps) shifted by one line at the insertion point.
 
 With esbuild:
 
 ```js
 import * as esbuild from 'esbuild';
-import { cronitorDebugIds } from 'cronitor-browser/debug-ids';
+import { cronitorDebugIds } from '@monitorio/browser/debug-ids';
 
 await esbuild.build({
   entryPoints: ['src/index.js'],
@@ -388,12 +388,12 @@ await esbuild.build({
 Or post-build on any output directory (including `.next`):
 
 ```js
-import { injectDebugIds } from 'cronitor-browser/debug-ids';
+import { injectDebugIds } from '@monitorio/browser/debug-ids';
 
 injectDebugIds({ dir: 'dist' });
 ```
 
-For Next.js applications, [`withCronitorConfig`](#source-maps-in-nextjs-withcronitorconfig) (`cronitor-browser/nextjs/config`) runs this step automatically during `next build` and uploads the source maps to Cronitor.
+For Next.js applications, [`withMonitorioConfig`](#source-maps-in-nextjs-withmonitorioconfig) (`@monitorio/browser/nextjs/config`) runs this step automatically during `next build` and uploads the source maps to Cronitor.
 
 A file gets a debug ID only when a source map file is next to it. `injectDebugIds` prints a warning for the files it had to leave out (no source map file, an inline source map, a source map that is not JSON, a missing file or directory), with the first file and the number of the others. Frames of such a file cannot be matched to a source map.
 
@@ -401,10 +401,10 @@ At runtime, the SDK reads both `globalThis._cronitorDebugIds` and `globalThis._s
 
 ## Real user monitoring
 
-`cronitor-browser/rum` sends pageviews, Core Web Vitals (LCP and CLS) and custom events for a Cronitor Site. It is about 3 KB minified and gzipped.
+`@monitorio/browser/rum` sends pageviews, Core Web Vitals (LCP and CLS) and custom events for a Cronitor Site. It is about 3 KB minified and gzipped.
 
 ```js
-import * as Cronitor from 'cronitor-browser/rum';
+import * as Cronitor from '@monitorio/browser/rum';
 
 Cronitor.load('your-site-client-key', { trackMode: 'history' });
 Cronitor.track('Signup', { event_group: 'funnel', value: 1 });
@@ -428,14 +428,14 @@ cronitor('track', 'Signup');
 
 ### RUM in Next.js
 
-Call `useCronitor` in a client component that every page renders, for example in the root layout. It sends a Pageview for the page load and for each client navigation, in the App Router and in the Pages Router.
+Call `useMonitorio` in a client component that every page renders, for example in the root layout. It sends a Pageview for the page load and for each client navigation, in the App Router and in the Pages Router.
 
 ```tsx
 'use client';
-import { useCronitor } from 'cronitor-browser/nextjs/rum';
+import { useMonitorio } from '@monitorio/browser/nextjs/rum';
 
 export function Analytics() {
-  useCronitor('your-site-client-key');
+  useMonitorio('your-site-client-key');
   return null;
 }
 ```
@@ -446,7 +446,7 @@ The hook follows the History API (`pushState` and back/forward). It needs no `Su
 
 | Option | Default | Effect |
 |---|---|---|
-| `trackMode` | `'off'` for `load()`, `'history'` for the script tag and `useCronitor` | `'pageload'`: one Pageview for the page load. `'history'`: also one for each `pushState` and `popstate`. `'off'`: call `track('Pageview')` yourself. |
+| `trackMode` | `'off'` for `load()`, `'history'` for the script tag and `useMonitorio` | `'pageload'`: one Pageview for the page load. `'history'`: also one for each `pushState` and `popstate`. `'off'`: call `track('Pageview')` yourself. |
 | `environment` | account default | The environment of the events. |
 | `enabled` | `true` | When `false`, nothing is sent. |
 | `autoTrackCoreWebVitals` | `true` | Sends LCP and CLS as `WebVital` events. |
@@ -468,7 +468,7 @@ The hook follows the History API (`pushState` and back/forward). It needs no `Su
 
 ### RUM and errors
 
-RUM does not report errors. Use `init()` of `cronitor-browser` for that; it sends the stack trace, breadcrumbs and scope to error tracking. Thus one error is never reported twice, also when a page has both the script tag and the error SDK.
+RUM does not report errors. Use `init()` of `@monitorio/browser` for that; it sends the stack trace, breadcrumbs and scope to error tracking. Thus one error is never reported twice, also when a page has both the script tag and the error SDK.
 
 ## Migrating from `@cronitorio/cronitor-rum`
 
@@ -476,12 +476,12 @@ Change the import. The functions and the options keep their names.
 
 ```diff
 - import * as Cronitor from '@cronitorio/cronitor-rum';
-+ import * as Cronitor from 'cronitor-browser/rum';
++ import * as Cronitor from '@monitorio/browser/rum';
 ```
 
 Differences:
 
-- `Error` events are not sent. `captureError()` and the `autoTrackErrors` option remain so that your code compiles, but they do nothing. Add `cronitor-browser` error tracking in their place.
+- `Error` events are not sent. `captureError()` and the `autoTrackErrors` option remain so that your code compiles, but they do nothing. Add `@monitorio/browser` error tracking in their place.
 - Web Vitals are LCP and CLS. FID is not sent; browsers have retired it.
 - `load()` does not set `window.cronitor`. Call `track()` from the import.
 - The script-tag snippet needs no change.
@@ -490,17 +490,17 @@ Differences:
 
 ```diff
 - import { useCronitor } from '@cronitorio/cronitor-rum-nextjs';
-+ import { useCronitor } from 'cronitor-browser/nextjs/rum';
++ import { useCronitor } from '@monitorio/browser/nextjs/rum';
 ```
 
-`useCronitor(clientKey, config)` keeps its signature. You can remove the `Suspense` boundary that the old hook needed. The differences of the section above also apply.
+`useMonitorio(clientKey, config)` keeps the same signature (`useCronitor` is also exported as an alias for migration). You can remove the `Suspense` boundary that the old hook needed. The differences of the section above also apply.
 
 ## Migrating from `@sentry/browser`
 
 Most core API calls map directly:
 
-- Replace `import * as Sentry from '@sentry/browser'` with `import * as Cronitor from 'cronitor-browser'` (or `cronitor-browser/react` / `cronitor-browser/nextjs`).
+- Replace `import * as Sentry from '@sentry/browser'` with `import * as Cronitor from '@monitorio/browser'` (or `@monitorio/browser/react` / `@monitorio/browser/nextjs`).
 - Keep your existing Cronitor `dsn` or switch to `ingestKey` (+ optional `ingestUrl`).
 - `captureException`, `captureMessage`, `setUser`, `setTag`, `setTags`, `setContext`, `setExtra`, `setExtras`, `addBreadcrumb`, `withScope`, `flush`, `close`, and `lastEventId` follow the same signatures.
 - Replace `captureConsoleIntegration({ levels: ['error'] })` with `captureConsoleErrors: true`, and `httpClientIntegration()` with `httpClientErrors: true`.
-- If your build already injects `_sentryDebugIds` via a Sentry bundler plugin, `cronitor-browser` picks them up automatically.
+- If your build already injects `_sentryDebugIds` via a Sentry bundler plugin, `@monitorio/browser` picks them up automatically.

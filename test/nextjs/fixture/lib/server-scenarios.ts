@@ -1,6 +1,6 @@
 // Request handlers shared by the Node.js and the Edge variant of each route.
 // The route files only re-export them and pick the runtime.
-import * as Cronitor from 'cronitor-browser/nextjs/server';
+import * as Cronitor from '@monitorio/browser/nextjs/server';
 
 export function caseOf(request: Request): string {
   return new URL(request.url).searchParams.get('case') ?? 'no-case';

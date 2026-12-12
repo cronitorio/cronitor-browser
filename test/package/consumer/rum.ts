@@ -1,7 +1,7 @@
-// A strict TypeScript consumer of `cronitor-browser/rum`, as in a migration from
+// A strict TypeScript consumer of `@monitorio/browser/rum`, as in a migration from
 // `@cronitorio/cronitor-rum`: the same calls with another import.
-import * as Cronitor from 'cronitor-browser/rum';
-import type { CronitorRUMConfig, CronitorRUMEvent } from 'cronitor-browser/rum';
+import * as Cronitor from '@monitorio/browser/rum';
+import type { CronitorRUMConfig, CronitorRUMEvent } from '@monitorio/browser/rum';
 
 const options: CronitorRUMConfig = {
   environment: 'production',

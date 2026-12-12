@@ -43,7 +43,7 @@ describe('sampleRate', () => {
       const shown = typeof value === 'string' ? JSON.stringify(value) : String(value);
       assert.equal(events.length, 20, `sampleRate ${shown}: every event is sent`);
       assert.equal(warnings.length, 1, `sampleRate ${shown}: one warning`);
-      assert.match(warnings[0], /^\[cronitor-browser\] sampleRate must be a number between 0 and 1/);
+      assert.match(warnings[0], /^\[monitorio-browser\] sampleRate must be a number between 0 and 1/);
     }
   });
 

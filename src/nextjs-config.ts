@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { injectDebugIds } from './debug-ids.js';
 import { flattenSourceMap, type FlatSourceMap } from './sourcemap-flatten.js';
 
-const LOG_PREFIX = '[cronitor-browser]';
+const LOG_PREFIX = '[monitorio-browser]';
 const PHASE_PRODUCTION_BUILD = 'phase-production-build';
 const DEFAULT_API_URL = 'https://monitor.io';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -28,12 +28,12 @@ const MAX_SOURCE_CHARS = 32 * 1024 * 1024;
 const MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 200;
 
-export interface CronitorConfigOptions {
-  /** Cronitor Error App key (`app_...`). Must be provided to upload source maps. */
+export interface MonitorioConfigOptions {
+  /** Monitorio Error App key (`app_...`). Must be provided to upload source maps. */
   appKey?: string;
-  /** Cronitor API key with `errors:write` scope. Defaults to `process.env.CRONITOR_API_KEY`. */
+  /** Monitorio API key with `errors:write` scope. Defaults to `process.env.MONITORIO_API_KEY` (falling back to `process.env.CRONITOR_API_KEY`). */
   apiKey?: string;
-  /** Cronitor API base URL. Defaults to `'https://monitor.io'`. */
+  /** Monitorio API base URL. Defaults to `'https://monitor.io'`. */
   apiUrl?: string;
   /** Release identifier attached to uploaded source maps (at most 255 characters). */
   release?: string;
@@ -43,7 +43,7 @@ export interface CronitorConfigOptions {
   uploadSourceMaps?: boolean;
   /**
    * Delete `.map` files from `<distDir>/static` and strip `//# sourceMappingURL=` comments after upload.
-   * Defaults to `true` when `withCronitorConfig` enabled `productionBrowserSourceMaps`, otherwise `false`.
+   * Defaults to `true` when `withMonitorioConfig` enabled `productionBrowserSourceMaps`, otherwise `false`.
    */
   deleteSourceMapsAfterUpload?: boolean;
   /** Inject debug IDs and log what would be uploaded without making network requests. */
@@ -57,6 +57,8 @@ export interface CronitorConfigOptions {
   /** Per-request HTTP timeout in milliseconds. Defaults to `30000`. */
   timeoutMs?: number;
 }
+
+export type CronitorConfigOptions = MonitorioConfigOptions;
 
 export interface NextCompilerConfigLike {
   runAfterProductionCompile?: (metadata: {
@@ -818,7 +820,7 @@ async function runPostBuild(ctx: PostBuildContext): Promise<void> {
   const dryRun = options.dryRun === true;
   const shouldUpload = options.uploadSourceMaps !== false;
   const deleteAfter = options.deleteSourceMapsAfterUpload ?? weEnabledSourceMaps;
-  const rawApiKey = options.apiKey ?? process.env.CRONITOR_API_KEY;
+  const rawApiKey = options.apiKey ?? (process.env.MONITORIO_API_KEY || process.env.CRONITOR_API_KEY);
   const trimmedApiKey = rawApiKey?.trim() || undefined;
   const apiKeySecrets: string[] = [];
   if (trimmedApiKey) {
@@ -1187,11 +1189,11 @@ function applyCronitorConfig(
 
 /**
  * Wraps a Next.js configuration so production builds inject TC39 debug IDs into
- * client bundles and upload their source maps to Cronitor.
+ * client bundles and upload their source maps to Monitorio.
  */
-export function withCronitorConfig<T extends NextConfigLike = NextConfigObjectLike>(
+export function withMonitorioConfig<T extends NextConfigLike = NextConfigObjectLike>(
   nextConfig: T = {} as T,
-  options: CronitorConfigOptions = {},
+  options: MonitorioConfigOptions = {},
 ): T {
   if (options.disable) {
     return nextConfig;
@@ -1214,3 +1216,6 @@ export function withCronitorConfig<T extends NextConfigLike = NextConfigObjectLi
 
   return applyCronitorConfig(nextConfig as NextConfigObjectLike, options) as T;
 }
+
+/** Alias for `withMonitorioConfig` for migration from `cronitor-browser`. */
+export const withCronitorConfig = withMonitorioConfig;

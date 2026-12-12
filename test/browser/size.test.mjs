@@ -209,5 +209,5 @@ test('an event that cannot be trimmed to the limit is not sent', async (t) => {
   const warnings = ctx.consoleMessages.filter((m) => /Event dropped/.test(m.text));
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].type, 'warning');
-  assert.match(warnings[0].text, /^\[cronitor-browser\] Event dropped: \d+ bytes after trimming, the limit is 200000\.$/);
+  assert.match(warnings[0].text, /^\[monitorio-browser\] Event dropped: \d+ bytes after trimming, the limit is 200000\.$/);
 });

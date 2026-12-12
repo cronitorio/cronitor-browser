@@ -1,4 +1,4 @@
-// A strict TypeScript consumer of `cronitor-browser/react`. Typechecked, never run.
+// A strict TypeScript consumer of `@monitorio/browser/react`. Typechecked, never run.
 import * as React from 'react';
 import {
   ErrorBoundary,
@@ -6,8 +6,8 @@ import {
   init,
   reactErrorHandler,
   withErrorBoundary,
-} from 'cronitor-browser/react';
-import type { ErrorBoundaryProps, FallbackRenderProps } from 'cronitor-browser/react';
+} from '@monitorio/browser/react';
+import type { ErrorBoundaryProps, FallbackRenderProps } from '@monitorio/browser/react';
 
 init({ ingestKey: '0'.repeat(32) });
 

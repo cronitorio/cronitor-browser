@@ -4,7 +4,7 @@
 // README shows no other place for the browser init. A client component that is
 // rendered by the root layout and initialises the SDK when its module loads in
 // the browser is the usual pattern there.
-import * as Cronitor from 'cronitor-browser/nextjs';
+import * as Cronitor from '@monitorio/browser/nextjs';
 
 if (typeof window !== 'undefined') {
   Cronitor.init({

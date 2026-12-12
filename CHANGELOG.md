@@ -1,15 +1,20 @@
 # Changelog
 
-## 0.3.0
+## 0.3.0 (@monitorio/browser)
 
 ### Added
 
-- `withCronitorConfig`: build-time debug ID injection and source map upload for Next.js.
+- `withMonitorioConfig` (with `withCronitorConfig` alias): build-time debug ID injection and source map upload for Next.js.
+- `useMonitorio` (with `useCronitor` alias) in `@monitorio/browser/nextjs/rum`.
+- `MONITORIO_API_KEY` environment variable support in `withMonitorioConfig`, falling back to `CRONITOR_API_KEY` when unset.
 
 ### Changed
 
-- Default error ingest URL (`DEFAULT_INGEST_URL`) is now `https://ingest.monitor.io` (previously `https://cronitor.link`).
-- Default source map upload API URL (`apiUrl`) is now `https://monitor.io` (previously `https://cronitor.io`).
+- Rebranded npm package from `cronitor-browser` to `@monitorio/browser` at version `0.3.0` (`publishConfig.access = "public"`).
+- Updated `SDK_NAME` to `'monitorio-browser'` and SDK package metadata to `'npm:@monitorio/browser'`.
+- Default error ingest URL (`DEFAULT_INGEST_URL`) is `https://ingest.monitor.io` (previously `https://cronitor.link`).
+- Default source map upload API URL (`apiUrl`) is `https://monitor.io` (previously `https://cronitor.io`).
+- Kept `https://rum.cronitor.io` as the default RUM `ingestionHost`.
 
 ## 0.2.0
 

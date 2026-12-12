@@ -20,7 +20,7 @@ function setup() {
   const bodiesRead: Array<() => void> = [];
   const transport = new BrowserTransport({
     envelopeUrl: 'http://127.0.0.1:9/e',
-    sdkName: 'cronitor-browser',
+    sdkName: 'monitorio-browser',
     debug: true,
     nativeFetch: ((_url: string, init: RequestInit) => {
       const body = String(init.body);
@@ -133,7 +133,7 @@ describe('delivery while the page goes away', () => {
     assert.deepEqual(requests.map((r) => r.keepalive), [true, true]);
     assert.equal(transport.dropped, 1);
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0], /^\[cronitor-browser\] Event dropped: \d+ bytes cannot be sent while the page unloads\.$/);
+    assert.match(warnings[0], /^\[monitorio-browser\] Event dropped: \d+ bytes cannot be sent while the page unloads\.$/);
     await finish();
   });
 

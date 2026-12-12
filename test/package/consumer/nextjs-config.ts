@@ -1,6 +1,6 @@
-// A strict TypeScript consumer of `cronitor-browser/nextjs/config`, as in next.config.ts.
-import { withCronitorConfig } from 'cronitor-browser/nextjs/config';
-import type { CronitorConfigOptions, NextConfigObjectLike } from 'cronitor-browser/nextjs/config';
+// A strict TypeScript consumer of `@monitorio/browser/nextjs/config`, as in next.config.ts.
+import { withMonitorioConfig, withCronitorConfig } from '@monitorio/browser/nextjs/config';
+import type { MonitorioConfigOptions, CronitorConfigOptions, NextConfigObjectLike } from '@monitorio/browser/nextjs/config';
 
 // Structural mirror of Next.js's own NextConfig (no index signatures, webpack nullable).
 interface StrictWebpackConfigContext {
@@ -25,18 +25,20 @@ interface StrictNextConfig {
   webpack?: StrictNextJsWebpackConfig | null;
 }
 
-const options: CronitorConfigOptions = {
+const options: MonitorioConfigOptions = {
   appKey: 'app_0123456789abcdef',
   release: 'web@1.0.0',
   deleteSourceMapsAfterUpload: true,
 };
+const legacyOptions: CronitorConfigOptions = options;
 
 const baseConfig: NextConfigObjectLike = {
   poweredByHeader: false,
   basePath: '/docs',
 };
 
-export const objectConfig: NextConfigObjectLike = withCronitorConfig(baseConfig, options);
+export const objectConfig: NextConfigObjectLike = withMonitorioConfig(baseConfig, options);
+export const legacyObjectConfig: NextConfigObjectLike = withCronitorConfig(baseConfig, legacyOptions);
 
 const strictNextConfig: StrictNextConfig = {
   poweredByHeader: false,
