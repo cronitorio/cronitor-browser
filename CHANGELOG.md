@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `withCronitorConfig`: build-time debug ID injection and source map upload for Next.js.
+
+### Changed
+
+- Default error ingest URL (`DEFAULT_INGEST_URL`) is now `https://ingest.monitor.io` (previously `https://cronitor.link`).
+- Default source map upload API URL (`apiUrl`) is now `https://monitor.io` (previously `https://cronitor.io`).
+
 ## 0.2.0
 
 ### Added

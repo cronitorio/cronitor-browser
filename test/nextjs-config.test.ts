@@ -1644,7 +1644,7 @@ describe('withCronitorConfig', () => {
       assert.deepEqual(uploadedNames, ['~/_next/static/..foo.js.map']);
       assert.match(fs.readFileSync(dotJs, 'utf8'), /\/\/# debugId=[0-9a-f-]{36}/);
 
-      // Whitespace-only apiUrl falls back to https://cronitor.io (captured via mocked fetch).
+      // Whitespace-only apiUrl falls back to https://monitor.io (captured via mocked fetch).
       fs.writeFileSync(dotJs, 'console.log(2);\n//# sourceMappingURL=..foo.js.map\n');
       fs.writeFileSync(dotMap, JSON.stringify({ version: 3, sources: ['foo.ts'], names: [], mappings: 'AAAA' }));
       const fetchedUrls: string[] = [];
@@ -1658,7 +1658,7 @@ describe('withCronitorConfig', () => {
         { appKey: APP_KEY, apiKey: API_KEY, apiUrl: '   \t\n ', failOnError: true, silent: true },
       );
       await wrappedBlank.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
-      assert.deepEqual(fetchedUrls, [`https://cronitor.io/api/error-apps/${APP_KEY}/sourcemaps`]);
+      assert.deepEqual(fetchedUrls, [`https://monitor.io/api/error-apps/${APP_KEY}/sourcemaps`]);
     } finally {
       globalThis.fetch = origFetch;
       await srv.close();

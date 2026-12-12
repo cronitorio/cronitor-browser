@@ -8,7 +8,7 @@ import { flattenSourceMap, type FlatSourceMap } from './sourcemap-flatten.js';
 
 const LOG_PREFIX = '[cronitor-browser]';
 const PHASE_PRODUCTION_BUILD = 'phase-production-build';
-const DEFAULT_API_URL = 'https://cronitor.io';
+const DEFAULT_API_URL = 'https://monitor.io';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const APP_KEY_RE = /^app_[0-9a-f]{16}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,7 +33,7 @@ export interface CronitorConfigOptions {
   appKey?: string;
   /** Cronitor API key with `errors:write` scope. Defaults to `process.env.CRONITOR_API_KEY`. */
   apiKey?: string;
-  /** Cronitor API base URL. Defaults to `'https://cronitor.io'`. */
+  /** Cronitor API base URL. Defaults to `'https://monitor.io'`. */
   apiUrl?: string;
   /** Release identifier attached to uploaded source maps (at most 255 characters). */
   release?: string;

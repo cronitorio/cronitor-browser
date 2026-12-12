@@ -2,7 +2,7 @@ import type { CronitorBrowserOptions, CronitorEvent } from './types.js';
 import { SDK_NAME, SDK_VERSION } from './version.js';
 import { serializeEvent, utf8ByteLength } from './serialize.js';
 
-export const DEFAULT_INGEST_URL = 'https://cronitor.link';
+export const DEFAULT_INGEST_URL = 'https://ingest.monitor.io';
 export const MAX_RETRY_AFTER_MS = 60_000;
 const VALID_KEY_RE = /^[0-9a-f]{32}$/i;
 
