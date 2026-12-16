@@ -9,6 +9,7 @@ import type {
   SeverityLevel,
   User,
 } from './types.js';
+import { serverUserAgent } from './user-agent.js';
 import { SDK_NAME, SDK_PACKAGE, SDK_VERSION } from './version.js';
 import { resolveCredentials, type ResolvedCredentials } from './protocol.js';
 import { BrowserTransport } from './transport.js';
@@ -325,6 +326,7 @@ class NextServerClient {
     this.transport = new BrowserTransport({
       envelopeUrl: this.credentials.envelopeUrl,
       sdkName: SDK_NAME,
+      userAgent: serverUserAgent(),
       debug: options.debug,
       customTransport: options.transport,
     });

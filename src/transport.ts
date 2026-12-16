@@ -14,6 +14,8 @@ const CONTENT_TYPE = 'text/plain;charset=UTF-8';
 export interface TransportOptions {
   envelopeUrl: string;
   sdkName: string;
+  /** Sent as the User-Agent header. Only for a Node.js runtime: a browser cannot set it without a CORS preflight. */
+  userAgent?: string;
   debug?: boolean;
   customTransport?: TransportFn;
   nativeFetch?: typeof fetch | null;
@@ -36,6 +38,7 @@ interface PendingItem {
 export class BrowserTransport {
   private readonly envelopeUrl: string;
   private readonly sdkName: string;
+  private readonly headers: Record<string, string>;
   private readonly debug: boolean;
   private readonly customTransport?: TransportFn;
   private readonly nativeFetch: typeof fetch | null;
@@ -55,6 +58,9 @@ export class BrowserTransport {
   constructor(options: TransportOptions) {
     this.envelopeUrl = options.envelopeUrl;
     this.sdkName = options.sdkName;
+    this.headers = options.userAgent
+      ? { 'Content-Type': CONTENT_TYPE, 'User-Agent': options.userAgent }
+      : { 'Content-Type': CONTENT_TYPE };
     this.debug = Boolean(options.debug);
     this.customTransport = options.customTransport;
     this.nativeFetch =
@@ -142,7 +148,7 @@ export class BrowserTransport {
       const res = await this.customTransport({
         url: item.url,
         body: item.body,
-        headers: { 'Content-Type': CONTENT_TYPE },
+        headers: this.headers,
         event: item.event,
       });
       this._handleResponse(res);
@@ -196,7 +202,7 @@ export class BrowserTransport {
       const init: RequestInit = {
         method: 'POST',
         body: item.body,
-        headers: { 'Content-Type': CONTENT_TYPE },
+        headers: this.headers,
         mode: 'cors',
         credentials: 'omit',
         keepalive: item.keepalive,

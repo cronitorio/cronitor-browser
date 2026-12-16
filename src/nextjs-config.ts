@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { injectDebugIds } from './debug-ids.js';
 import { flattenSourceMap, type FlatSourceMap } from './sourcemap-flatten.js';
-import { SDK_NAME, SDK_VERSION } from './version.js';
+import { serverUserAgent } from './user-agent.js';
 
 const LOG_PREFIX = '[monitorio-browser]';
 const PHASE_PRODUCTION_BUILD = 'phase-production-build';
@@ -670,12 +670,6 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
-/** monitorio-browser/<version> (node/<version>; <os>/<arch>) */
-function uploadUserAgent(): string {
-  const arch = process.arch === 'x64' ? 'x86_64' : process.arch;
-  return `${SDK_NAME}/${SDK_VERSION} (node/${process.versions.node}; ${process.platform}/${arch})`;
-}
-
 async function uploadBatch(
   batch: UploadItem[],
   endpoint: string,
@@ -718,7 +712,7 @@ async function uploadBatch(
       const response = await Promise.race([
         fetch(endpoint, {
           method: 'POST',
-          headers: { Authorization: authHeader, 'User-Agent': uploadUserAgent() },
+          headers: { Authorization: authHeader, 'User-Agent': serverUserAgent() },
           body: formData,
           signal: controller.signal,
         }),
