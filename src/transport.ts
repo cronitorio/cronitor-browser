@@ -148,7 +148,7 @@ export class BrowserTransport {
       const res = await this.customTransport({
         url: item.url,
         body: item.body,
-        headers: this.headers,
+        headers: { ...this.headers },
         event: item.event,
       });
       this._handleResponse(res);
@@ -202,7 +202,7 @@ export class BrowserTransport {
       const init: RequestInit = {
         method: 'POST',
         body: item.body,
-        headers: this.headers,
+        headers: { ...this.headers },
         mode: 'cors',
         credentials: 'omit',
         keepalive: item.keepalive,
