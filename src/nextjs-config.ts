@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { injectDebugIds } from './debug-ids.js';
 import { flattenSourceMap, type FlatSourceMap } from './sourcemap-flatten.js';
+import { serverUserAgent } from './user-agent.js';
 
 const LOG_PREFIX = '[monitorio-browser]';
 const PHASE_PRODUCTION_BUILD = 'phase-production-build';
@@ -711,7 +712,7 @@ async function uploadBatch(
       const response = await Promise.race([
         fetch(endpoint, {
           method: 'POST',
-          headers: { Authorization: authHeader },
+          headers: { Authorization: authHeader, 'User-Agent': serverUserAgent() },
           body: formData,
           signal: controller.signal,
         }),

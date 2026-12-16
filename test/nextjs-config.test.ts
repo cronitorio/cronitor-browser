@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { decodeVlq, encodeVlq, flattenSourceMap } from '../src/sourcemap-flatten';
 import { withMonitorioConfig, withCronitorConfig, type NextConfigObjectLike } from '../src/nextjs-config';
+import { serverUserAgent } from '../src/user-agent';
 
 const APP_KEY = 'app_0123456789abcdef';
 const API_KEY = 'secret_test_api_key_9876543210';
@@ -1720,8 +1721,10 @@ describe('withMonitorioConfig', () => {
     process.chdir(appDir);
 
     const authHeaders: Array<string | undefined> = [];
+    const userAgents: Array<string | undefined> = [];
     const server = http.createServer((req, res) => {
       authHeaders.push(req.headers.authorization);
+      userAgents.push(req.headers['user-agent']);
       req.resume();
       req.on('end', () => {
         res.statusCode = 200;
@@ -1775,6 +1778,7 @@ describe('withMonitorioConfig', () => {
       const cfg4 = withMonitorioConfig({}, { appKey: APP_KEY, apiKey: 'explicit_option_key', apiUrl, silent: true });
       await cfg4.compiler!.runAfterProductionCompile!({ distDir: '.next', projectDir: appDir });
 
+      assert.deepEqual(userAgents, authHeaders.map(() => serverUserAgent()));
       assert.deepEqual(authHeaders, [
         `Basic ${Buffer.from('monitorio_only_key:').toString('base64')}`,
         `Basic ${Buffer.from('cronitor_fallback_key:').toString('base64')}`,

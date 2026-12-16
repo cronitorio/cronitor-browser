@@ -18,7 +18,7 @@ export async function startRumSink() {
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       const url = new URL(req.url, 'http://127.0.0.1');
-      const record = { method: req.method, path: url.pathname, headers: req.headers };
+      const record = { method: req.method, path: url.pathname, search: url.search, headers: req.headers };
       requests.push(record);
       if (req.method === 'POST') {
         record.event = JSON.parse(Buffer.concat(chunks).toString('utf8'));

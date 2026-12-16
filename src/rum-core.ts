@@ -9,6 +9,7 @@
 // (`@monitorio/browser`) for that.
 
 import { watchWebVitals } from './rum-vitals.js';
+import { SDK_NAME, SDK_VERSION } from './version.js';
 
 /** One event as the RUM ingest API (`POST {ingestionHost}/api/rum/events`) reads it. */
 export interface MonitorioRUMEvent {
@@ -332,7 +333,7 @@ function patchHistory(): void {
 }
 
 function send(event: MonitorioRUMEvent): void {
-  const url = `${String(current.ingestionHost).replace(/\/+$/, '')}/api/rum/events`;
+  const url = `${String(current.ingestionHost).replace(/\/+$/, '')}/api/rum/events?sdk=${SDK_NAME}/${SDK_VERSION}`;
   const body = JSON.stringify(event);
   try {
     if (navigator.sendBeacon) {
