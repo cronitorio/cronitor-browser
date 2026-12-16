@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0
+
 - RUM events are sent to `/api/rum/events?sdk=monitorio-browser/<version>`; source map uploads and the Node.js server error transport (`@monitorio/browser/nextjs/server`) send `User-Agent: monitorio-browser/<version> (node/<version>; <os>/<arch>)`.
 
 ## 0.3.1
