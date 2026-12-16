@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- RUM events are sent to `/api/rum/events?sdk=monitorio-browser/<version>`; source map uploads send `User-Agent: monitorio-browser/<version> (node/<version>; <os>/<arch>)`.
+
 ## 0.3.1
 
 - Complete Monitor.io brand rename for types, helpers, RUM script (`window.monitorio`), and docs.

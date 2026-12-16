@@ -13,6 +13,7 @@ test('load() with trackMode "pageload" sends one Pageview to /api/rum/events', a
   const [event] = await ctx.rum.waitForEvents(1);
   assert.equal(ctx.rum.requests[0].method, 'POST');
   assert.equal(ctx.rum.requests[0].path, '/api/rum/events');
+  assert.match(ctx.rum.requests[0].search, /^\?sdk=monitorio-browser\/\d+\.\d+\.\d+$/);
   assert.equal(event.client_key, CLIENT_KEY);
   assert.equal(event.event_name, 'Pageview');
   assert.equal(event.environment, 'staging');

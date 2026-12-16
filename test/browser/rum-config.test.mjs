@@ -1,10 +1,12 @@
 // Options that a caller builds from optional values, and the fields that depend on them.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { useBrowser } from './harness.mjs';
 import { CLIENT_KEY, openRum } from './rum-harness.mjs';
 
 const suite = useBrowser();
+const SDK_VERSION = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
 test('an option that is undefined keeps its default', async (t) => {
   const ctx = await openRum(suite, t);
@@ -28,8 +30,8 @@ test('an option that is undefined keeps its default', async (t) => {
     window.MonitorioRum.track('Signup');
   }, CLIENT_KEY);
   assert.deepEqual(await ctx.page.evaluate(() => window.requested), [
-    'https://rum.cronitor.io/api/rum/events',
-    'https://rum.cronitor.io/api/rum/events',
+    'https://rum.cronitor.io/api/rum/events?sdk=monitorio-browser/' + SDK_VERSION,
+    'https://rum.cronitor.io/api/rum/events?sdk=monitorio-browser/' + SDK_VERSION,
   ]);
   assert.deepEqual(requests, [], 'the test sent nothing to the real host');
 });
