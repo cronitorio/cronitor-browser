@@ -1,8 +1,18 @@
+<p>
+  <a href="https://monitor.io">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://cdn.cronitor.io/static/img/monitorio-logo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://cdn.cronitor.io/static/img/monitorio-logo-light.svg">
+      <img alt="Monitor.io" src="https://cdn.cronitor.io/static/img/monitorio-logo-light.svg" width="222" height="28">
+    </picture>
+  </a>
+</p>
+
 # @monitorio/browser
 
 > Moved from `cronitorio/cronitor-browser` ([`cronitor-browser`](https://www.npmjs.com/package/cronitor-browser) on npm).
 
-Browser SDK for [Monitor.io](https://monitor.io): error tracking and real user monitoring (RUM). Zero runtime dependencies, ESM and CJS builds, with optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs.
+[Monitor.io](https://monitor.io/) is production monitoring for developers and their agents — error tracking, cron and background job monitoring, uptime checks, heartbeats, web analytics, and status pages in one tool. Use the browser SDK for frontend error tracking and real user monitoring (RUM): zero runtime dependencies, ESM and CJS builds, and optional subpaths for RUM, React, Next.js (client, server, and edge runtimes), and build-time debug IDs. See the [Monitor.io docs](https://monitor.io/docs) for full reference guides.
 
 | You want | Import | Key |
 |---|---|---|
